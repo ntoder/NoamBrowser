@@ -147,10 +147,6 @@ public class MainActivity extends Activity {
         int fg = dk ? Color.parseColor("#EDEAFB") : Color.parseColor("#1C1835");
         getWindow().setStatusBarColor(bg);
         getWindow().setNavigationBarColor(bg);
-        if (Build.VERSION.SDK_INT >= 30 && getWindow().getInsetsController() != null) {
-            int light = WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS | WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS;
-            getWindow().getInsetsController().setSystemBarsAppearance(dk ? 0 : light, light);
-        }
 
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
@@ -238,6 +234,13 @@ public class MainActivity extends Activity {
             return ins;
         });
         setContentView(root);
+        // only after setContentView: before it the window has no insets controller (that crashed 3.3.3)
+        if (Build.VERSION.SDK_INT >= 30) {
+            getWindow().setDecorFitsSystemWindows(false); // we pad for the status bar, nav bar and keyboard ourselves
+            WindowInsetsController ic = getWindow().getInsetsController();
+            int light = WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS | WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS;
+            if (ic != null) ic.setSystemBarsAppearance(dk ? 0 : light, light);
+        }
     }
 
     private TextView smallBtn(String t, View.OnClickListener l) {
