@@ -4,7 +4,14 @@
 name: Build NoamBrowser for Android
 on:
   workflow_dispatch:
+    inputs:
+      attach:
+        description: Also add the APK to the newest release (so people can download it)
+        type: boolean
+        default: false
   workflow_call:
+permissions:
+  contents: write
 jobs:
   apk:
     runs-on: ubuntu-latest
@@ -43,3 +50,11 @@ jobs:
           name: noambrowser-android
           path: out/*.apk
           if-no-files-found: error
+      - name: Add the APK to the newest release
+        if: inputs.attach
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG=$(gh release list --limit 1 --json tagName -q '.[0].tagName')
+          gh release upload "$TAG" out/*.apk --clobber
+          echo "Added to release $TAG" >> "$GITHUB_STEP_SUMMARY"
