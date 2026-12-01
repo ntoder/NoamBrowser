@@ -1,0 +1,32 @@
+plugins { id 'com.android.application' }
+def ver = new groovy.json.JsonSlurper().parse(file('../../package.json')).version
+def parts = ver.tokenize('.').collect { it.toInteger() }
+android {
+    namespace 'com.noamtoder.browser'
+    compileSdk 34
+    defaultConfig {
+        applicationId 'com.noamtoder.browser'
+        minSdk 26
+        targetSdk 34
+        versionName ver
+        versionCode parts[0] * 10000 + parts[1] * 100 + parts[2]
+    }
+    signingConfigs {
+        release {
+            def ks = System.getenv('NOAM_KEYSTORE')
+            if (ks) {
+                storeFile file(ks)
+                storePassword System.getenv('NOAM_KEYSTORE_PASSWORD')
+                keyAlias 'noambrowser'
+                keyPassword System.getenv('NOAM_KEYSTORE_PASSWORD')
+            }
+        }
+    }
+    buildTypes {
+        release {
+            minifyEnabled false
+            signingConfig System.getenv('NOAM_KEYSTORE') ? signingConfigs.release : signingConfigs.debug
+        }
+    }
+    compileOptions { sourceCompatibility JavaVersion.VERSION_17; targetCompatibility JavaVersion.VERSION_17 }
+}
