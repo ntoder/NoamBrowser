@@ -4,3 +4,8 @@ vendor/wireproxy-dl/
 vendor/lists/*.txt
 _*.js
 src/ui/vendor/
+android/.gradle/
+android/build/
+android/app/build/
+android/app/src/main/assets/blocklist.txt
+android/local.properties
