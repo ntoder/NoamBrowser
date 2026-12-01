@@ -189,12 +189,11 @@ public class MainActivity extends Activity {
         tabsBtn.setOnClickListener(v -> showTabs());
         bar.addView(tabsBtn, tlp);
 
-        ImageButton more = new ImageButton(this);
-        more.setImageResource(android.R.drawable.ic_menu_more);
-        more.setBackgroundColor(Color.TRANSPARENT);
-        if (dk) more.setColorFilter(fg);
+        TextView more = new TextView(this);
+        more.setText("⋮"); more.setTextSize(24); more.setTypeface(Typeface.DEFAULT_BOLD);
+        more.setTextColor(fg); more.setGravity(Gravity.CENTER);
         more.setOnClickListener(this::showMenu);
-        bar.addView(more, new LinearLayout.LayoutParams(dp(44), dp(44)));
+        bar.addView(more, new LinearLayout.LayoutParams(dp(40), dp(44)));
         root.addView(bar);
 
         progress = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
