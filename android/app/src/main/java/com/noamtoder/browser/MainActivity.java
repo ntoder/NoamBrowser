@@ -3,26 +3,38 @@ package com.noamtoder.browser;
 import android.Manifest;
 import android.app.Activity;
 import android.app.AlertDialog;
+import android.app.Dialog;
 import android.app.DownloadManager;
+import android.app.KeyguardManager;
 import android.content.ClipData;
 import android.content.ClipboardManager;
 import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
+import android.content.pm.ShortcutInfo;
+import android.content.pm.ShortcutManager;
+import android.content.res.ColorStateList;
 import android.content.res.Configuration;
+import android.database.Cursor;
 import android.graphics.Bitmap;
+import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
+import android.graphics.drawable.Icon;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.Environment;
+import android.os.Handler;
+import android.os.Looper;
 import android.os.Message;
 import android.provider.Settings;
+import android.text.Editable;
 import android.text.InputType;
 import android.text.TextUtils;
+import android.text.TextWatcher;
 import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.KeyEvent;
@@ -35,6 +47,7 @@ import android.view.inputmethod.EditorInfo;
 import android.view.inputmethod.InputMethodManager;
 import android.webkit.CookieManager;
 import android.webkit.GeolocationPermissions;
+import android.webkit.JavascriptInterface;
 import android.webkit.PermissionRequest;
 import android.webkit.URLUtil;
 import android.webkit.ValueCallback;
@@ -47,15 +60,28 @@ import android.webkit.WebView;
 import android.webkit.WebViewClient;
 import android.webkit.WebViewDatabase;
 import android.widget.ArrayAdapter;
+import android.widget.BaseAdapter;
+import android.widget.CheckBox;
 import android.widget.EditText;
 import android.widget.FrameLayout;
-import android.widget.ImageButton;
+import android.widget.GridView;
+import android.widget.ImageView;
 import android.widget.LinearLayout;
+import android.widget.ListPopupWindow;
 import android.widget.ListView;
 import android.widget.PopupMenu;
 import android.widget.ProgressBar;
+import android.widget.ScrollView;
+import android.widget.Spinner;
+import android.widget.Switch;
 import android.widget.TextView;
 import android.widget.Toast;
+
+import androidx.swiperefreshlayout.widget.SwipeRefreshLayout;
+import androidx.webkit.ProfileStore;
+import androidx.webkit.WebSettingsCompat;
+import androidx.webkit.WebViewCompat;
+import androidx.webkit.WebViewFeature;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
@@ -63,45 +89,61 @@ import org.json.JSONObject;
 import java.io.BufferedReader;
 import java.io.ByteArrayInputStream;
 import java.io.InputStreamReader;
+import java.net.HttpURLConnection;
+import java.net.URL;
 import java.net.URLEncoder;
 import java.util.ArrayList;
+import java.util.Calendar;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
 
 /**
- * NoamBrowser for Android: tabs, private tabs, ad & tracker blocking, bookmarks, history,
- * downloads, find in page, desktop sites, full-screen video, and protected video (Netflix, Spotify).
+ * NoamBrowser for Android: tabs (with a tab grid), private tabs with separate logins, ad & tracker blocking, bookmarks with
+ * folders, history, passwords, NoamAccount sync with your computers, dark mode, reader view, Hebrew, downloads, find in page,
+ * desktop sites, full-screen video, protected video (Netflix, Spotify), home-screen shortcuts and in-app updates.
  */
 public class MainActivity extends Activity {
 
     // ------------------------------------------------------------------ state
     static class Tab {
-        WebView wv; boolean priv; String title = "New tab"; String url = ""; int blocked = 0; boolean desktop = false;
+        WebView wv; boolean priv; String title = ""; String url = ""; int blocked = 0; boolean desktop = false;
+        Bitmap thumb, icon; boolean loginOffered = false; String lastCaptured = "";
     }
     private final List<Tab> tabs = new ArrayList<>();
     private Tab cur;
     private SharedPreferences prefs;
+    private Data data;
+    private Vault vault;
+    private final Handler ui = new Handler(Looper.getMainLooper());
     private static final HashSet<String> BLOCK = new HashSet<>();
     private static volatile boolean blockLoaded = false;
+    private boolean darkUi;
+    private boolean profilesOk;
 
     private EditText address;
     private TextView tabsBtn;
     private ProgressBar progress;
+    private SwipeRefreshLayout swipe;
     private FrameLayout content;
-    private LinearLayout findBar;
+    private LinearLayout findBar, promptBar;
+    private TextView promptText;
     private EditText findText;
     private TextView findCount;
+    private ListPopupWindow suggest;
     private View fullView;
     private WebChromeClient.CustomViewCallback fullCallback;
     private ValueCallback<Uri[]> fileCallback;
     private PermissionRequest pendingPerm;
     private GeolocationPermissions.Callback pendingGeo;
     private String pendingGeoOrigin;
+    private Runnable afterUnlock;
 
-    private static final int REQ_FILE = 1, REQ_MEDIA = 2, REQ_GEO = 3, REQ_STORAGE = 4;
+    private static final int REQ_FILE = 1, REQ_MEDIA = 2, REQ_GEO = 3, REQ_STORAGE = 4, REQ_UNLOCK = 5;
     private static final String START = "about:blank#noam-start";
     private static final String ACCENT = "#6B4EFF";
+    private static final String PRIVATE_PROFILE = "noam-private";
+    private static final String MOBILE = "Mobile bookmarks";
 
     private static final String[][] ENGINES = {
             {"duckduckgo", "DuckDuckGo", "https://duckduckgo.com/?q="},
@@ -111,22 +153,54 @@ public class MainActivity extends Activity {
             {"bing", "Bing", "https://www.bing.com/search?q="},
     };
 
+    private static String t(String s) { return T.t(s); }
+    private static String f(String s, Object... a) { return T.f(s, a); }
     private int dp(int v) { return (int) TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, v, getResources().getDisplayMetrics()); }
-    private boolean dark() { return (getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES; }
+    private boolean systemDark() { return (getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES; }
+    private int fg() { return darkUi ? Color.parseColor("#EDEAFB") : Color.parseColor("#1C1835"); }
+    private int bg() { return darkUi ? Color.parseColor("#17142A") : Color.WHITE; }
+    private int soft() { return darkUi ? Color.parseColor("#2A2547") : Color.parseColor("#F1EEFA"); }
 
     // ------------------------------------------------------------------ setup
     @Override
     protected void onCreate(Bundle saved) {
-        super.onCreate(saved);
         prefs = getSharedPreferences("noam", MODE_PRIVATE);
+        String dark = prefs.getString("dark", "auto");
+        darkUi = "on".equals(dark) || ("auto".equals(dark) && systemDark());
+        // a dark theme is what lets web pages be darkened too
+        setTheme(darkUi ? android.R.style.Theme_Material_NoActionBar : android.R.style.Theme_Material_Light_NoActionBar);
+        super.onCreate(saved);
+        T.setLanguage(prefs.getString("lang", "auto"));
+        data = new Data(this);
+        vault = new Vault(prefs, data);
+        migrateOld();
+        profilesOk = WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE);
+        if (profilesOk) { try { ProfileStore.getInstance().deleteProfile(PRIVATE_PROFILE); } catch (Exception ignored) { } } // private logins never outlive the app
         loadBlocklist();
         buildUi();
         CookieManager.getInstance().setAcceptCookie(true);
 
         String[] restore = prefs.getBoolean("restore", true) ? prefs.getString("tabs", "").split("\n") : new String[0];
         for (String u : restore) if (u.startsWith("http")) newTab(u, false, false);
-        if (!handleIntent(getIntent()) && tabs.isEmpty()) newTab(null, false, true);
+        if (!handleIntent(getIntent()) && tabs.isEmpty()) newTab(null, false, false);
         else if (cur == null && !tabs.isEmpty()) show(tabs.get(tabs.size() - 1));
+
+        if (vault.signedIn()) syncSoon(1500);
+        ui.postDelayed(periodic, 5 * 60_000);
+        if (System.currentTimeMillis() - prefs.getLong("updateChecked", 0) > 24 * 3600_000L) ui.postDelayed(() -> checkUpdate(false), 4000);
+    }
+
+    // bookmarks and history from NoamBrowser 3.3 (kept in settings) move to the new storage once
+    private void migrateOld() {
+        if (prefs.getBoolean("migrated34", false)) return;
+        try {
+            JSONArray b = new JSONArray(prefs.getString("bookmarks", "[]"));
+            for (int i = 0; i < b.length(); i++) { JSONObject o = b.getJSONObject(i); if (data.findBookmark(o.optString("url")) == null) data.addBookmark(o.optString("url"), o.optString("title"), MOBILE); }
+            JSONArray h = new JSONArray(prefs.getString("history", "[]"));
+            for (int i = 0; i < h.length(); i++) { JSONObject o = h.getJSONObject(i); data.history.put(new JSONObject().put("url", o.optString("url")).put("title", o.optString("title")).put("t", o.optLong("t")).put("visits", 1)); }
+            data.saveHistory();
+        } catch (Exception ignored) { }
+        prefs.edit().remove("bookmarks").remove("history").putBoolean("migrated34", true).apply();
     }
 
     private void loadBlocklist() {
@@ -141,10 +215,7 @@ public class MainActivity extends Activity {
     }
 
     private void buildUi() {
-        boolean dk = dark();
-        int bg = dk ? Color.parseColor("#17142A") : Color.WHITE;
-        int fieldBg = dk ? Color.parseColor("#2A2547") : Color.parseColor("#F1EEFA");
-        int fg = dk ? Color.parseColor("#EDEAFB") : Color.parseColor("#1C1835");
+        int bg = bg(), fg = fg();
         getWindow().setStatusBarColor(bg);
         getWindow().setNavigationBarColor(bg);
 
@@ -158,22 +229,28 @@ public class MainActivity extends Activity {
 
         address = new EditText(this);
         address.setSingleLine(true);
-        address.setHint("Search or type a web address");
+        address.setHint(t("Search or type a web address"));
         address.setTextSize(15);
         address.setTextColor(fg);
-        address.setHintTextColor(dk ? Color.parseColor("#8C86AD") : Color.parseColor("#7A7495"));
-        address.setInputType(InputType.TYPE_TEXT_VARIATION_URI);
+        address.setHintTextColor(darkUi ? Color.parseColor("#8C86AD") : Color.parseColor("#7A7495"));
+        address.setInputType(InputType.TYPE_TEXT_VARIATION_URI | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
         address.setImeOptions(EditorInfo.IME_ACTION_GO);
         address.setSelectAllOnFocus(true);
+        address.setTextDirection(View.TEXT_DIRECTION_LTR);
         GradientDrawable pill = new GradientDrawable();
-        pill.setColor(fieldBg); pill.setCornerRadius(dp(22));
+        pill.setColor(soft()); pill.setCornerRadius(dp(22));
         address.setBackground(pill);
         address.setPadding(dp(16), dp(9), dp(16), dp(9));
         address.setOnEditorActionListener((v, id, ev) -> {
             if (id == EditorInfo.IME_ACTION_GO || (ev != null && ev.getKeyCode() == KeyEvent.KEYCODE_ENTER)) { go(address.getText().toString()); return true; }
             return false;
         });
-        address.setOnFocusChangeListener((v, has) -> { if (!has) showUrl(); });
+        address.setOnFocusChangeListener((v, has) -> { if (!has) { showUrl(); if (suggest != null) suggest.dismiss(); } });
+        address.addTextChangedListener(new TextWatcher() {
+            public void beforeTextChanged(CharSequence s, int a, int b, int c) { }
+            public void onTextChanged(CharSequence s, int a, int b, int c) { }
+            public void afterTextChanged(Editable e) { if (address.hasFocus()) suggestFor(e.toString()); }
+        });
         bar.addView(address, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
 
         tabsBtn = new TextView(this);
@@ -198,11 +275,28 @@ public class MainActivity extends Activity {
 
         progress = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
         progress.setMax(100);
-        progress.setProgressTintList(android.content.res.ColorStateList.valueOf(Color.parseColor(ACCENT)));
+        progress.setProgressTintList(ColorStateList.valueOf(Color.parseColor(ACCENT)));
         root.addView(progress, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(3)));
 
+        // pull down to reload
+        swipe = new SwipeRefreshLayout(this);
+        swipe.setColorSchemeColors(Color.parseColor(ACCENT));
+        swipe.setProgressBackgroundColorSchemeColor(soft());
         content = new FrameLayout(this);
-        root.addView(content, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1));
+        swipe.addView(content, new ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        swipe.setOnChildScrollUpCallback((parent, child) -> cur != null && cur.wv.getScrollY() > 0);
+        swipe.setOnRefreshListener(() -> { if (cur != null) { if (isStart(cur)) openStart(cur); else cur.wv.reload(); } ui.postDelayed(() -> swipe.setRefreshing(false), 600); });
+        root.addView(swipe, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1));
+
+        // a bar at the bottom for questions like "Save password?"
+        promptBar = new LinearLayout(this);
+        promptBar.setGravity(Gravity.CENTER_VERTICAL);
+        promptBar.setPadding(dp(14), dp(8), dp(6), dp(8));
+        promptBar.setBackgroundColor(soft());
+        promptBar.setVisibility(View.GONE);
+        promptText = new TextView(this); promptText.setTextColor(fg); promptText.setTextSize(14);
+        promptBar.addView(promptText, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+        root.addView(promptBar);
 
         // find in page
         findBar = new LinearLayout(this);
@@ -210,12 +304,12 @@ public class MainActivity extends Activity {
         findBar.setPadding(dp(8), dp(4), dp(4), dp(4));
         findBar.setVisibility(View.GONE);
         findText = new EditText(this);
-        findText.setSingleLine(true); findText.setHint("Find in page"); findText.setTextColor(fg);
+        findText.setSingleLine(true); findText.setHint(t("Find in page")); findText.setTextColor(fg);
         findText.setOnEditorActionListener((v, id, ev) -> { if (cur != null) cur.wv.findNext(true); return true; });
-        findText.addTextChangedListener(new android.text.TextWatcher() {
+        findText.addTextChangedListener(new TextWatcher() {
             public void beforeTextChanged(CharSequence s, int a, int b, int c) { }
             public void onTextChanged(CharSequence s, int a, int b, int c) { if (cur != null) cur.wv.findAllAsync(s.toString()); }
-            public void afterTextChanged(android.text.Editable e) { }
+            public void afterTextChanged(Editable e) { }
         });
         findBar.addView(findText, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
         findCount = new TextView(this); findCount.setTextColor(fg); findCount.setPadding(dp(8), 0, dp(8), 0);
@@ -233,81 +327,152 @@ public class MainActivity extends Activity {
             return ins;
         });
         setContentView(root);
-        // only after setContentView: before it the window has no insets controller (that crashed 3.3.3)
+        // only after setContentView: before it the window has no insets controller
         if (Build.VERSION.SDK_INT >= 30) {
-            getWindow().setDecorFitsSystemWindows(false); // we pad for the status bar, nav bar and keyboard ourselves
+            getWindow().setDecorFitsSystemWindows(false);
             WindowInsetsController ic = getWindow().getInsetsController();
             int light = WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS | WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS;
-            if (ic != null) ic.setSystemBarsAppearance(dk ? 0 : light, light);
+            if (ic != null) ic.setSystemBarsAppearance(darkUi ? 0 : light, light);
         }
     }
 
-    private TextView smallBtn(String t, View.OnClickListener l) {
+    private TextView smallBtn(String s, View.OnClickListener l) {
         TextView b = new TextView(this);
-        b.setText(t); b.setTextSize(18); b.setPadding(dp(10), dp(6), dp(10), dp(6)); b.setTextColor(dark() ? Color.WHITE : Color.parseColor("#1C1835"));
+        b.setText(s); b.setTextSize(18); b.setPadding(dp(10), dp(6), dp(10), dp(6)); b.setTextColor(fg());
         b.setOnClickListener(l);
         return b;
     }
+    private TextView pillBtn(String s, View.OnClickListener l) {
+        TextView b = new TextView(this);
+        b.setText(s); b.setTextSize(14); b.setTypeface(Typeface.DEFAULT_BOLD); b.setTextColor(Color.parseColor(ACCENT));
+        b.setPadding(dp(12), dp(8), dp(12), dp(8)); b.setOnClickListener(l);
+        return b;
+    }
+
+    // a question at the bottom of the screen with a few buttons; it goes away by itself after a while
+    private void prompt(String text, String[] labels, Runnable[] actions) {
+        promptText.setText(text);
+        while (promptBar.getChildCount() > 1) promptBar.removeViewAt(1);
+        for (int i = 0; i < labels.length; i++) {
+            final Runnable a = actions[i];
+            promptBar.addView(pillBtn(labels[i], v -> { hidePrompt(); if (a != null) a.run(); }));
+        }
+        promptBar.setVisibility(View.VISIBLE);
+        ui.removeCallbacks(hidePromptR); ui.postDelayed(hidePromptR, 20000);
+    }
+    private final Runnable hidePromptR = this::hidePrompt;
+    private void hidePrompt() { promptBar.setVisibility(View.GONE); }
 
     // ------------------------------------------------------------------ tabs
     private Tab newTab(String url, boolean priv, boolean focus) { return newTab(url, priv, focus, false); }
 
     // popup: the page itself fills the new tab (window.open / target=_blank), so leave it empty
     private Tab newTab(String url, boolean priv, boolean focus, boolean popup) {
-        Tab t = new Tab();
-        t.priv = priv;
-        t.wv = makeWebView(t);
-        tabs.add(t);
-        if (popup) t.url = ""; else if (url == null) openStart(t); else t.wv.loadUrl(url);
-        if (url != null) t.url = url;
-        show(t);
+        Tab tb = new Tab();
+        tb.priv = priv;
+        tb.wv = makeWebView(tb);
+        tabs.add(tb);
+        if (popup) tb.url = ""; else if (url == null) openStart(tb); else { tb.url = url; tb.wv.loadUrl(url); }
+        show(tb);
         if (focus && url == null) { address.requestFocus(); InputMethodManager im = (InputMethodManager) getSystemService(INPUT_METHOD_SERVICE); address.postDelayed(() -> im.showSoftInput(address, 0), 150); }
-        return t;
+        return tb;
     }
 
-    private void show(Tab t) {
-        if (cur != null && cur != t) { cur.wv.onPause(); }
-        cur = t;
+    private void show(Tab tb) {
+        if (cur != null && cur != tb) { cur.thumb = snapshot(cur.wv); cur.wv.onPause(); }
+        cur = tb;
         content.removeAllViews();
-        if (t.wv.getParent() != null) ((ViewGroup) t.wv.getParent()).removeView(t.wv);
-        content.addView(t.wv, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
-        t.wv.onResume();
+        if (tb.wv.getParent() != null) ((ViewGroup) tb.wv.getParent()).removeView(tb.wv);
+        content.addView(tb.wv, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        tb.wv.onResume();
         tabsBtn.setText(String.valueOf(tabs.size()));
-        int accent = Color.parseColor(ACCENT);
-        tabsBtn.setTextColor(t.priv ? accent : (dark() ? Color.parseColor("#EDEAFB") : Color.parseColor("#1C1835")));
+        tabsBtn.setTextColor(tb.priv ? Color.parseColor(ACCENT) : fg());
         progress.setVisibility(View.INVISIBLE);
+        hidePrompt();
         showUrl();
     }
 
-    private void closeTab(Tab t) {
-        int i = tabs.indexOf(t);
-        tabs.remove(t);
-        content.removeView(t.wv);
-        t.wv.stopLoading();
-        t.wv.destroy();
-        if (tabs.isEmpty()) { cur = null; newTab(null, false, false); return; }
-        if (t == cur) { cur = null; show(tabs.get(Math.max(0, i - 1))); }
-        tabsBtn.setText(String.valueOf(tabs.size()));
+    private Bitmap snapshot(WebView wv) {
+        try {
+            int w = wv.getWidth(), h = wv.getHeight();
+            if (w <= 0 || h <= 0) return null;
+            Bitmap b = Bitmap.createBitmap(w / 3, Math.min(h, w * 4 / 3) / 3, Bitmap.Config.RGB_565);
+            Canvas c = new Canvas(b);
+            c.scale(1 / 3f, 1 / 3f);
+            c.translate(-wv.getScrollX(), -wv.getScrollY());
+            wv.draw(c);
+            return b;
+        } catch (Throwable e) { return null; }
     }
 
+    private void closeTab(Tab tb) {
+        int i = tabs.indexOf(tb);
+        tabs.remove(tb);
+        content.removeView(tb.wv);
+        tb.wv.stopLoading();
+        tb.wv.destroy();
+        if (tb.priv && profilesOk) {
+            boolean anyPriv = false; for (Tab x : tabs) if (x.priv) anyPriv = true;
+            if (!anyPriv) ui.postDelayed(() -> { try { ProfileStore.getInstance().deleteProfile(PRIVATE_PROFILE); } catch (Exception ignored) { } }, 500); // forget private logins
+        }
+        if (tabs.isEmpty()) { cur = null; newTab(null, false, false); return; }
+        if (tb == cur) { cur = null; show(tabs.get(Math.max(0, i - 1))); }
+        tabsBtn.setText(String.valueOf(tabs.size()));
+        saveTabs();
+    }
+
+    // the tab grid: a picture of every tab, tap to switch, ✕ to close
     private void showTabs() {
-        List<String> names = new ArrayList<>();
-        for (Tab t : tabs) names.add((t == cur ? "● " : "") + (t.priv ? "🕶 " : "") + (TextUtils.isEmpty(t.title) ? t.url : t.title));
-        ListView list = new ListView(this);
-        list.setAdapter(new ArrayAdapter<>(this, android.R.layout.simple_list_item_1, names));
-        AlertDialog d = new AlertDialog.Builder(this).setTitle(tabs.size() + " tabs  ·  long-press to close").setView(list)
-                .setPositiveButton("New tab", (x, y) -> newTab(null, false, true))
-                .setNeutralButton("New private tab", (x, y) -> newTab(null, true, true))
-                .setNegativeButton("Close all", (x, y) -> { for (Tab t : new ArrayList<>(tabs)) closeTab(t); })
-                .create();
-        list.setOnItemClickListener((p, v, pos, id) -> { show(tabs.get(pos)); d.dismiss(); });
-        list.setOnItemLongClickListener((p, v, pos, id) -> { closeTab(tabs.get(pos)); d.dismiss(); if (tabs.size() > 1) showTabs(); return true; });
+        if (cur != null) cur.thumb = snapshot(cur.wv);
+        Dialog d = new Dialog(this, darkUi ? android.R.style.Theme_Material_NoActionBar : android.R.style.Theme_Material_Light_NoActionBar);
+        LinearLayout box = new LinearLayout(this); box.setOrientation(LinearLayout.VERTICAL); box.setBackgroundColor(bg());
+        box.setFitsSystemWindows(true);
+        LinearLayout head = new LinearLayout(this); head.setGravity(Gravity.CENTER_VERTICAL); head.setPadding(dp(16), dp(10), dp(8), dp(6));
+        TextView title = new TextView(this); title.setText(f("{0} tabs", tabs.size())); title.setTextSize(20); title.setTypeface(Typeface.DEFAULT_BOLD); title.setTextColor(fg());
+        head.addView(title, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+        head.addView(pillBtn("+ " + t("New tab"), v -> { d.dismiss(); newTab(null, false, true); }));
+        head.addView(pillBtn("🕶", v -> { d.dismiss(); newTab(null, true, true); }));
+        head.addView(pillBtn(t("Close all"), v -> { d.dismiss(); for (Tab x : new ArrayList<>(tabs)) closeTab(x); }));
+        box.addView(head);
+        GridView grid = new GridView(this);
+        grid.setNumColumns(getResources().getConfiguration().screenWidthDp > 600 ? 3 : 2);
+        grid.setHorizontalSpacing(dp(10)); grid.setVerticalSpacing(dp(10)); grid.setPadding(dp(10), dp(4), dp(10), dp(10)); grid.setClipToPadding(false);
+        grid.setAdapter(new BaseAdapter() {
+            public int getCount() { return tabs.size(); }
+            public Object getItem(int i) { return tabs.get(i); }
+            public long getItemId(int i) { return i; }
+            public View getView(int i, View cv, ViewGroup parent) {
+                Tab x = tabs.get(i);
+                LinearLayout card = new LinearLayout(MainActivity.this); card.setOrientation(LinearLayout.VERTICAL);
+                GradientDrawable g = new GradientDrawable(); g.setColor(soft()); g.setCornerRadius(dp(14));
+                if (x == cur) g.setStroke(dp(3), Color.parseColor(ACCENT));
+                card.setBackground(g); card.setPadding(dp(6), dp(6), dp(6), dp(6)); card.setClipToOutline(true);
+                LinearLayout top = new LinearLayout(MainActivity.this); top.setGravity(Gravity.CENTER_VERTICAL);
+                TextView name = new TextView(MainActivity.this); name.setSingleLine(true); name.setEllipsize(TextUtils.TruncateAt.END); name.setTextSize(12); name.setTextColor(fg());
+                name.setText((x.priv ? "🕶 " : "") + tabTitle(x)); name.setPadding(dp(4), 0, 0, 0);
+                top.addView(name, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+                TextView close = smallBtn("✕", v -> { closeTab(x); notifyDataSetChanged(); title.setText(f("{0} tabs", tabs.size())); });
+                close.setTextSize(14); top.addView(close);
+                card.addView(top);
+                ImageView img = new ImageView(MainActivity.this); img.setScaleType(ImageView.ScaleType.CENTER_CROP); img.setBackgroundColor(bg());
+                if (x.thumb != null) img.setImageBitmap(x.thumb);
+                card.addView(img, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(170)));
+                card.setOnClickListener(v -> { d.dismiss(); show(x); });
+                return card;
+            }
+        });
+        box.addView(grid, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1));
+        d.setContentView(box);
         d.show();
     }
+    private String tabTitle(Tab x) { if (isStart(x)) return t(x.priv ? "Private tab" : "New tab"); return TextUtils.isEmpty(x.title) ? x.url : x.title; }
+    private boolean isStart(Tab x) { return x.url == null || x.url.isEmpty() || x.url.startsWith(START) || x.url.equals("about:blank"); }
 
     // ------------------------------------------------------------------ the web view
-    private WebView makeWebView(Tab t) {
+    private WebView makeWebView(Tab tb) {
         WebView wv = new WebView(this);
+        // private tabs get their own cookies and logins, wiped when the last private tab closes
+        if (tb.priv && profilesOk) { try { ProfileStore.getInstance().getOrCreateProfile(PRIVATE_PROFILE); WebViewCompat.setProfile(wv, PRIVATE_PROFILE); } catch (Exception ignored) { } }
         WebSettings s = wv.getSettings();
         s.setJavaScriptEnabled(true);
         s.setDomStorageEnabled(true);
@@ -321,18 +486,20 @@ public class MainActivity extends Activity {
         s.setDisplayZoomControls(false);
         s.setGeolocationEnabled(true);
         s.setAllowFileAccess(false);
+        s.setTextZoom(prefs.getInt("textZoom", 100));
         s.setMixedContentMode(WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE);
-        if (Build.VERSION.SDK_INT >= 29) s.setForceDark(dark() ? WebSettings.FORCE_DARK_AUTO : WebSettings.FORCE_DARK_OFF);
+        if (WebViewFeature.isFeatureSupported(WebViewFeature.ALGORITHMIC_DARKENING)) WebSettingsCompat.setAlgorithmicDarkeningAllowed(s, darkUi);
         if (Build.VERSION.SDK_INT >= 26) s.setSafeBrowsingEnabled(true);
         // Chrome's normal user agent without the "wv" mark, so sites (and Netflix) treat it like a real browser
         s.setUserAgentString(s.getUserAgentString().replace("; wv)", ")").replaceAll("Version/\\S+ ", ""));
-        if (t.priv) { s.setCacheMode(WebSettings.LOAD_NO_CACHE); s.setSaveFormData(false); }
+        if (tb.priv) { s.setCacheMode(WebSettings.LOAD_NO_CACHE); s.setSaveFormData(false); }
         CookieManager.getInstance().setAcceptThirdPartyCookies(wv, !prefs.getBoolean("block3p", true));
+        wv.addJavascriptInterface(new PwBridge(tb), "NoamPw");
 
         wv.setWebViewClient(new WebViewClient() {
             @Override public WebResourceResponse shouldInterceptRequest(WebView view, WebResourceRequest req) {
                 if (!req.isForMainFrame() && prefs.getBoolean("adblock", true) && isBlocked(req.getUrl().getHost())) {
-                    t.blocked++;
+                    tb.blocked++;
                     return new WebResourceResponse("text/plain", "utf-8", new ByteArrayInputStream(new byte[0]));
                 }
                 return null;
@@ -340,6 +507,11 @@ public class MainActivity extends Activity {
             @Override public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest req) {
                 Uri u = req.getUrl(); String sch = u.getScheme() == null ? "" : u.getScheme().toLowerCase(Locale.ROOT);
                 if (sch.equals("http") || sch.equals("https") || sch.equals("about") || sch.equals("data") || sch.equals("blob")) return false;
+                if (sch.equals("noam")) { // links on the start page
+                    String what = u.getSchemeSpecificPart().replace("/", "");
+                    if (what.equals("account")) showAccount(); else if (what.equals("bookmarks")) showBookmarks(""); else if (what.equals("history")) showHistory();
+                    return true;
+                }
                 // mailto:, tel:, intent:, market:… open the right app
                 try {
                     Intent i = sch.equals("intent") ? Intent.parseUri(u.toString(), Intent.URI_INTENT_SCHEME) : new Intent(Intent.ACTION_VIEW, u);
@@ -347,32 +519,33 @@ public class MainActivity extends Activity {
                     startActivity(i);
                 } catch (Exception e) {
                     if (sch.equals("intent")) {
-                        try { String fb = Intent.parseUri(u.toString(), Intent.URI_INTENT_SCHEME).getStringExtra("browser_fallback_url"); if (fb != null) view.loadUrl(fb); } catch (Exception ignored) { }
+                        try { String fb = Intent.parseUri(u.toString(), Intent.URI_INTENT_SCHEME).getStringExtra("browser_fallback_url"); if (fb != null && fb.startsWith("http")) view.loadUrl(fb); } catch (Exception ignored) { }
                     }
                 }
                 return true;
             }
             @Override public void onPageStarted(WebView view, String url, Bitmap favicon) {
-                t.blocked = 0; t.url = url;
-                if (t == cur) { progress.setVisibility(View.VISIBLE); showUrl(); }
+                tb.blocked = 0; tb.url = url; tb.loginOffered = false; tb.lastCaptured = "";
+                if (tb == cur) { progress.setVisibility(View.VISIBLE); showUrl(); }
             }
             @Override public void onPageFinished(WebView view, String url) {
-                t.url = url;
-                if (t == cur) { progress.setVisibility(View.INVISIBLE); showUrl(); }
-                if (!t.priv && url.startsWith("http")) addHistory(url, view.getTitle());
-                if (url.startsWith(START)) fillStart(view);
+                tb.url = url;
+                if (tb == cur) { progress.setVisibility(View.INVISIBLE); showUrl(); }
+                if (!tb.priv && url.startsWith("http")) data.addHistory(url, view.getTitle());
+                if (url.startsWith("http")) view.evaluateJavascript(PW_JS, null);
                 saveTabs();
             }
         });
 
         wv.setWebChromeClient(new WebChromeClient() {
-            @Override public void onProgressChanged(WebView view, int p) { if (t == cur) progress.setProgress(p); }
-            @Override public void onReceivedTitle(WebView view, String title) { t.title = title; }
+            @Override public void onProgressChanged(WebView view, int p) { if (tb == cur) progress.setProgress(p); }
+            @Override public void onReceivedTitle(WebView view, String title) { tb.title = title; }
+            @Override public void onReceivedIcon(WebView view, Bitmap icon) { tb.icon = icon; }
             @Override public void onShowCustomView(View v, CustomViewCallback cb) { enterFull(v, cb); }
             @Override public void onHideCustomView() { exitFull(); }
             @Override public boolean onCreateWindow(WebView view, boolean dialog, boolean userGesture, Message msg) {
                 if (!userGesture) return false; // no pop-ups the user didn't ask for
-                Tab nt = newTab(null, t.priv, false, true);
+                Tab nt = newTab(null, tb.priv, false, true);
                 WebView.WebViewTransport tr = (WebView.WebViewTransport) msg.obj;
                 tr.setWebView(nt.wv);
                 msg.sendToTarget();
@@ -387,17 +560,17 @@ public class MainActivity extends Activity {
             }
             @Override public void onPermissionRequest(PermissionRequest req) { runOnUiThread(() -> askPermission(req)); }
             @Override public void onGeolocationPermissionsShowPrompt(String origin, GeolocationPermissions.Callback cb) {
-                new AlertDialog.Builder(MainActivity.this).setMessage(Uri.parse(origin).getHost() + " wants to know your location.")
-                        .setPositiveButton("Allow", (d, w) -> {
+                new AlertDialog.Builder(MainActivity.this).setMessage(f("{0} wants to know your location.", Uri.parse(origin).getHost()))
+                        .setPositiveButton(t("Allow"), (d, w) -> {
                             if (has(Manifest.permission.ACCESS_FINE_LOCATION)) cb.invoke(origin, true, false);
                             else { pendingGeo = cb; pendingGeoOrigin = origin; requestPermissions(new String[]{Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION}, REQ_GEO); }
                         })
-                        .setNegativeButton("Block", (d, w) -> cb.invoke(origin, false, false)).show();
+                        .setNegativeButton(t("Block"), (d, w) -> cb.invoke(origin, false, false)).show();
             }
         });
 
         wv.setDownloadListener((url, ua, disp, mime, len) -> download(url, ua, disp, mime));
-        wv.setOnLongClickListener(v -> longPress(t));
+        wv.setOnLongClickListener(v -> longPress(tb));
         return wv;
     }
 
@@ -413,18 +586,18 @@ public class MainActivity extends Activity {
     }
 
     // long-press a link or image: open in a new tab, copy, download
-    private boolean longPress(Tab t) {
-        WebView.HitTestResult h = t.wv.getHitTestResult();
+    private boolean longPress(Tab tb) {
+        WebView.HitTestResult h = tb.wv.getHitTestResult();
         final String link = h.getExtra();
         int type = h.getType();
         if (link == null || type == WebView.HitTestResult.UNKNOWN_TYPE || type == WebView.HitTestResult.EDIT_TEXT_TYPE) return false;
         boolean img = type == WebView.HitTestResult.IMAGE_TYPE || type == WebView.HitTestResult.SRC_IMAGE_ANCHOR_TYPE;
-        String[] items = img ? new String[]{"Open image in new tab", "Download image", "Copy image address"} : new String[]{"Open in new tab", "Open in private tab", "Copy link", "Share link"};
+        String[] items = img ? new String[]{t("Open image in new tab"), t("Download image"), t("Copy image address")} : new String[]{t("Open in new tab"), t("Open in private tab"), t("Copy link"), t("Share link")};
         new AlertDialog.Builder(this).setTitle(link).setItems(items, (d, w) -> {
             if (img) {
-                if (w == 0) newTab(link, t.priv, false); else if (w == 1) download(link, null, null, null); else copy(link);
+                if (w == 0) newTab(link, tb.priv, false); else if (w == 1) download(link, null, null, null); else copy(link);
             } else {
-                if (w == 0) { newTab(link, t.priv, false); show(t); toast("Opened in a new tab"); }
+                if (w == 0) { newTab(link, tb.priv, false); show(tb); toast(t("Opened in a new tab")); }
                 else if (w == 1) newTab(link, true, false);
                 else if (w == 2) copy(link);
                 else share(link);
@@ -433,17 +606,91 @@ public class MainActivity extends Activity {
         return true;
     }
 
+    // ------------------------------------------------------------------ passwords on web pages
+    // Finds login forms, offers to fill saved logins, and notices when you log in so it can offer to save.
+    // The page can only *tell* NoamBrowser about a login you typed; it can never read saved passwords.
+    private static final String PW_JS = "(function(){if(window.__noamPw)return;window.__noamPw=1;"
+            + "function vis(e){return !!(e.offsetWidth||e.offsetHeight||e.getClientRects().length)}"
+            + "function userFor(p){var f=p.form||document;var a=[].slice.call(f.querySelectorAll('input'));var i=a.indexOf(p);for(var k=i-1;k>=0;k--){var t=(a[k].type||'text').toLowerCase();if((t=='text'||t=='email'||t=='tel')&&vis(a[k]))return a[k]}return null}"
+            + "function grab(){var ps=[].slice.call(document.querySelectorAll('input[type=password]')).filter(function(p){return p.value});if(!ps.length)return;var p=ps[0],u=userFor(p);try{NoamPw.captured(u?u.value:'',p.value)}catch(e){}}"
+            + "document.addEventListener('submit',grab,true);"
+            + "document.addEventListener('click',function(e){var b=e.target&&e.target.closest&&e.target.closest('button,input[type=submit],[role=button],a');if(b)setTimeout(grab,0)},true);"
+            + "document.addEventListener('keydown',function(e){if(e.key=='Enter'&&e.target&&e.target.type=='password')grab()},true);"
+            + "window.addEventListener('pagehide',grab);"
+            + "var n=0;(function look(){if([].some.call(document.querySelectorAll('input[type=password]'),vis)){try{NoamPw.hasLogin()}catch(e){}return}if(++n<15)setTimeout(look,1000)})();"
+            + "})();";
+
+    private String fillJs(String user, String pass) {
+        return "(function(u,p){var pw=[].filter.call(document.querySelectorAll('input[type=password]'),function(e){return e.offsetWidth||e.offsetHeight})[0]||document.querySelector('input[type=password]');if(!pw)return;"
+                + "function set(e,v){var d=Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value');d.set.call(e,v);e.dispatchEvent(new Event('input',{bubbles:true}));e.dispatchEvent(new Event('change',{bubbles:true}))}"
+                + "var f=pw.form||document,a=[].slice.call(f.querySelectorAll('input')),i=a.indexOf(pw),uel=null;for(var k=i-1;k>=0;k--){var t=(a[k].type||'text').toLowerCase();if(t=='text'||t=='email'||t=='tel'){uel=a[k];break}}"
+                + "if(uel&&u)set(uel,u);set(pw,p)})(" + JSONObject.quote(user) + "," + JSONObject.quote(pass) + ")";
+    }
+
+    private static String originOf(String url) {
+        try { Uri u = Uri.parse(url); if (u.getScheme() == null || u.getHost() == null) return null; return u.getScheme() + "://" + u.getHost() + (u.getPort() > 0 ? ":" + u.getPort() : ""); } catch (Exception e) { return null; }
+    }
+
+    class PwBridge {
+        final Tab tb;
+        PwBridge(Tab tb) { this.tb = tb; }
+        @JavascriptInterface public void hasLogin() { runOnUiThread(() -> offerFill(tb)); }
+        @JavascriptInterface public void captured(String user, String pass) {
+            if (pass == null || pass.isEmpty() || pass.length() > 512) return;
+            String u = user == null ? "" : user.trim();
+            runOnUiThread(() -> offerSave(tb, u, pass));
+        }
+    }
+
+    private void offerFill(Tab tb) {
+        if (tb != cur || tb.loginOffered) return;
+        String origin = originOf(tb.wv.getUrl()); if (origin == null) return;
+        List<JSONObject> list = data.passwordsFor(origin);
+        if (list.isEmpty()) return;
+        tb.loginOffered = true;
+        if (list.size() == 1) {
+            JSONObject p = list.get(0);
+            String who = p.optString("username").isEmpty() ? Uri.parse(origin).getHost() : p.optString("username");
+            prompt("🔑 " + f("Fill {0}", who) + "?", new String[]{t("Fill login")}, new Runnable[]{() -> fill(tb, p)});
+        } else {
+            prompt("🔑 " + t("Fill login") + "?", new String[]{t("Fill login")}, new Runnable[]{() -> {
+                String[] names = new String[list.size()]; for (int i = 0; i < names.length; i++) names[i] = list.get(i).optString("username");
+                new AlertDialog.Builder(this).setTitle(Uri.parse(origin).getHost()).setItems(names, (d, w) -> fill(tb, list.get(w))).show();
+            }});
+        }
+    }
+    private void fill(Tab tb, JSONObject p) {
+        // only into the page the login belongs to (it may have navigated away since)
+        if (!p.optString("origin").equals(originOf(tb.wv.getUrl()))) return;
+        tb.wv.evaluateJavascript(fillJs(p.optString("username"), p.optString("password")), null);
+        try { p.put("used", Data.now()); data.savePasswords(); } catch (Exception ignored) { }
+    }
+    private void offerSave(Tab tb, String user, String pass) {
+        if (tb.priv || !prefs.getBoolean("savePasswords", true)) return;
+        String origin = originOf(tb.wv.getUrl()); if (origin == null || !origin.startsWith("http")) return;
+        String key = user + "\n" + pass; if (key.equals(tb.lastCaptured)) return; tb.lastCaptured = key;
+        if (data.isNever(origin)) return;
+        JSONObject existing = data.findPassword(origin, user);
+        if (existing != null && pass.equals(existing.optString("password"))) return;
+        String host = Uri.parse(origin).getHost();
+        prompt("🔑 " + f(existing == null ? "Save password for {0}?" : "Update password for {0}?", host),
+                new String[]{t("Save"), t("Never")},
+                new Runnable[]{() -> { data.savePassword(origin, user, pass); toast(t("Password saved")); syncSoon(3000); }, () -> data.addNever(origin)});
+    }
+
     // ------------------------------------------------------------------ navigation
     private void go(String text) {
         text = text.trim();
         if (text.isEmpty() || cur == null) return;
-        String url;
-        if (text.matches("(?i)^(https?|about|data|view-source):.*")) url = text;
-        else if (!text.contains(" ") && (text.matches("^[\\w.-]+\\.[a-zA-Z]{2,}(:\\d+)?(/.*)?$") || text.matches("^localhost(:\\d+)?(/.*)?$") || text.matches("^\\d{1,3}(\\.\\d{1,3}){3}(:\\d+)?(/.*)?$"))) url = "https://" + text;
-        else url = searchUrl(text);
-        cur.wv.loadUrl(url);
+        if (suggest != null) suggest.dismiss();
+        cur.wv.loadUrl(toUrl(text));
         address.clearFocus();
         ((InputMethodManager) getSystemService(INPUT_METHOD_SERVICE)).hideSoftInputFromWindow(address.getWindowToken(), 0);
+    }
+    private String toUrl(String text) {
+        if (text.matches("(?i)^(https?|about|data|view-source):.*")) return text;
+        if (!text.contains(" ") && (text.matches("^[\\w.-]+\\.[a-zA-Z]{2,}(:\\d+)?(/.*)?$") || text.matches("^localhost(:\\d+)?(/.*)?$") || text.matches("^\\d{1,3}(\\.\\d{1,3}){3}(:\\d+)?(/.*)?$"))) return "https://" + text;
+        return searchUrl(text);
     }
 
     private String searchUrl(String q) {
@@ -455,76 +702,106 @@ public class MainActivity extends Activity {
 
     private void showUrl() {
         if (cur == null || address.hasFocus()) return;
-        String u = cur.url == null ? "" : cur.url;
-        address.setText(u.startsWith(START) || u.equals("about:blank") ? "" : u);
+        address.setText(isStart(cur) ? "" : cur.url);
+    }
+
+    // suggestions under the address bar: your bookmarks and history
+    private void suggestFor(String q) {
+        q = q.trim().toLowerCase(Locale.ROOT);
+        if (q.length() < 1) { if (suggest != null) suggest.dismiss(); return; }
+        final List<String[]> rows = new ArrayList<>(); HashSet<String> seen = new HashSet<>();
+        for (int i = 0; i < data.bookmarks.length() && rows.size() < 3; i++) {
+            JSONObject b = data.bookmarks.optJSONObject(i); String u = b.optString("url"), ti = b.optString("title");
+            if ((u.toLowerCase(Locale.ROOT).contains(q) || ti.toLowerCase(Locale.ROOT).contains(q)) && seen.add(u)) rows.add(new String[]{"★ " + ti, u});
+        }
+        for (int i = data.history.length() - 1; i >= 0 && rows.size() < 7; i--) {
+            JSONObject h = data.history.optJSONObject(i); String u = h.optString("url"), ti = h.optString("title");
+            if ((u.toLowerCase(Locale.ROOT).replaceFirst("^https?://(www\\.)?", "").startsWith(q) || ti.toLowerCase(Locale.ROOT).contains(q)) && seen.add(u)) rows.add(new String[]{"🕘 " + ti, u});
+        }
+        if (rows.isEmpty()) { if (suggest != null) suggest.dismiss(); return; }
+        List<String> labels = new ArrayList<>(); for (String[] r : rows) labels.add(r[0] + "\n" + r[1]);
+        if (suggest == null) { suggest = new ListPopupWindow(this); suggest.setAnchorView(address); suggest.setModal(false); suggest.setInputMethodMode(ListPopupWindow.INPUT_METHOD_NEEDED); }
+        suggest.setAdapter(new ArrayAdapter<String>(this, android.R.layout.simple_list_item_1, labels) {
+            @Override public View getView(int pos, View cv, ViewGroup parent) {
+                TextView tv = (TextView) super.getView(pos, cv, parent); tv.setTextSize(13); tv.setMaxLines(2); tv.setEllipsize(TextUtils.TruncateAt.END); return tv;
+            }
+        });
+        suggest.setOnItemClickListener((p, v, pos, id) -> { address.setText(rows.get(pos)[1]); go(rows.get(pos)[1]); });
+        suggest.setWidth(address.getWidth());
+        suggest.show();
     }
 
     // the NoamBrowser start page, with your bookmarks and most-visited sites
-    private void openStart(Tab t) {
-        t.url = START; t.title = t.priv ? "Private tab" : "New tab";
-        t.wv.loadDataWithBaseURL(START, startHtml(t.priv), "text/html", "utf-8", null);
+    private void openStart(Tab tb) {
+        tb.url = START; tb.title = "";
+        tb.wv.loadDataWithBaseURL(START, startHtml(tb.priv), "text/html", "utf-8", null);
     }
-    private void fillStart(WebView v) { }
 
     private String esc(String s) { return s == null ? "" : s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace("\"", "&quot;"); }
 
     private String startHtml(boolean priv) {
-        boolean dk = dark();
         StringBuilder tiles = new StringBuilder();
-        List<String[]> top = new ArrayList<>();
+        List<String[]> top = new ArrayList<>(); HashSet<String> hostsUsed = new HashSet<>();
         try {
-            JSONArray b = new JSONArray(prefs.getString("bookmarks", "[]"));
-            for (int i = 0; i < b.length() && top.size() < 8; i++) top.add(new String[]{b.getJSONObject(i).optString("url"), b.getJSONObject(i).optString("title")});
-            JSONArray h = new JSONArray(prefs.getString("history", "[]"));
+            // favourites: bookmarks on the bookmarks bar and in Mobile bookmarks first
+            for (String folder : new String[]{"", MOBILE}) for (JSONObject b : data.inFolder(folder)) {
+                if (top.size() >= 8) break; String h = Uri.parse(b.optString("url")).getHost(); if (h == null || !hostsUsed.add(h)) continue;
+                top.add(new String[]{b.optString("url"), b.optString("title")});
+            }
             java.util.LinkedHashMap<String, Integer> hosts = new java.util.LinkedHashMap<>();
-            java.util.HashMap<String, String[]> first = new java.util.HashMap<>();
-            for (int i = h.length() - 1; i >= 0; i--) {
-                JSONObject o = h.getJSONObject(i); String host = Uri.parse(o.optString("url")).getHost(); if (host == null) continue;
-                Integer n = hosts.get(host); hosts.put(host, n == null ? 1 : n + 1);
-                if (!first.containsKey(host)) first.put(host, new String[]{"https://" + host + "/", host.replaceFirst("^www\\.", "")});
+            for (int i = data.history.length() - 1; i >= 0 && i > data.history.length() - 1500; i--) {
+                JSONObject o = data.history.optJSONObject(i); String host = Uri.parse(o.optString("url")).getHost(); if (host == null) continue;
+                Integer n = hosts.get(host); hosts.put(host, (n == null ? 0 : n) + Math.max(1, o.optInt("visits", 1)));
             }
             List<java.util.Map.Entry<String, Integer>> es = new ArrayList<>(hosts.entrySet());
             es.sort((a, c) -> c.getValue() - a.getValue());
-            for (java.util.Map.Entry<String, Integer> e : es) { if (top.size() >= 8) break; top.add(first.get(e.getKey())); }
+            for (java.util.Map.Entry<String, Integer> e : es) { if (top.size() >= 12) break; if (!hostsUsed.add(e.getKey())) continue; top.add(new String[]{"https://" + e.getKey() + "/", e.getKey().replaceFirst("^www\\.", "")}); }
         } catch (Exception ignored) { }
         for (String[] s : top) {
-            String host = Uri.parse(s[0]).getHost(); if (host == null) continue;
+            String host = Uri.parse(s[0]).getHost(); if (host == null || host.isEmpty()) continue;
             String letter = host.replaceFirst("^www\\.", "").substring(0, 1).toUpperCase(Locale.ROOT);
             tiles.append("<a class=t href=\"").append(esc(s[0])).append("\"><span>").append(esc(letter)).append("</span><b>").append(esc(TextUtils.isEmpty(s[1]) ? host : s[1])).append("</b></a>");
         }
-        String bg = priv ? "#1B1330" : dk ? "#17142A" : "#FBFAFF", fg = priv || dk ? "#EDEAFB" : "#1C1835", tile = priv || dk ? "#2A2547" : "#F1EEFA";
-        return "<!doctype html><html><head><meta name=viewport content='width=device-width,initial-scale=1'><title>" + (priv ? "Private tab" : "New tab") + "</title><style>"
-                + "body{margin:0;font-family:system-ui,sans-serif;background:" + bg + ";color:" + fg + ";display:flex;flex-direction:column;align-items:center;padding:12vh 18px 30px}"
-                + "h1{font-size:30px;margin:0 0 6px;letter-spacing:-.5px}h1 i{color:" + ACCENT + ";font-style:normal}p{opacity:.7;margin:0 0 26px;text-align:center;font-size:14px}"
-                + ".g{display:grid;grid-template-columns:repeat(4,1fr);gap:14px 8px;width:100%;max-width:420px}"
+        boolean dk = darkUi || priv;
+        String bg = priv ? "#1B1330" : dk ? "#17142A" : "#FBFAFF", fg = dk ? "#EDEAFB" : "#1C1835", tile = dk ? "#2A2547" : "#F1EEFA";
+        String note = priv ? "🕶 " + t(profilesOk ? "Private tab: NoamBrowser won’t save the sites you visit, and your logins here are separate." : "Private tab: NoamBrowser won’t save the sites you visit.") : "🛡 " + t("Ads and trackers are blocked.");
+        String links = "<div class=l><a href='noam://bookmarks'>★ " + esc(t("Bookmarks")) + "</a><a href='noam://history'>🕘 " + esc(t("History")) + "</a>"
+                + (vault.signedIn() ? "" : "<a href='noam://account'>☁ " + esc(t("Sign in")) + "</a>") + "</div>";
+        return "<!doctype html><html dir='" + (T.hebrew ? "rtl" : "ltr") + "'><head><meta name=viewport content='width=device-width,initial-scale=1'><meta name=color-scheme content='" + (dk ? "dark" : "light") + "'><title>" + esc(t(priv ? "Private tab" : "New tab")) + "</title><style>"
+                + "body{margin:0;font-family:system-ui,sans-serif;background:" + bg + ";color:" + fg + ";display:flex;flex-direction:column;align-items:center;padding:11vh 18px 30px}"
+                + "h1{font-size:30px;margin:0 0 6px;letter-spacing:-.5px;direction:ltr}h1 i{color:" + ACCENT + ";font-style:normal}p{opacity:.7;margin:0 0 24px;text-align:center;font-size:14px;max-width:420px}"
+                + ".g{display:grid;grid-template-columns:repeat(4,1fr);gap:14px 8px;width:100%;max-width:440px}"
                 + ".t{display:flex;flex-direction:column;align-items:center;gap:6px;text-decoration:none;color:inherit;min-width:0}"
                 + ".t span{width:52px;height:52px;border-radius:16px;background:" + tile + ";display:grid;place-items:center;font-weight:800;font-size:20px;color:" + ACCENT + "}"
                 + ".t b{font-weight:500;font-size:12px;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}"
-                + "</style></head><body><h1>Noam<i>Browser</i></h1>"
-                + (priv ? "<p>🕶 Private tab: NoamBrowser won’t save the sites you visit.</p>" : "<p>🛡 Ads and trackers are blocked.</p>")
-                + "<div class=g>" + tiles + "</div></body></html>";
+                + ".l{display:flex;gap:10px;margin-top:30px;flex-wrap:wrap;justify-content:center}.l a{color:inherit;text-decoration:none;background:" + tile + ";padding:9px 14px;border-radius:99px;font-size:14px}"
+                + "</style></head><body><h1>Noam<i>Browser</i></h1><p>" + esc(note) + "</p>"
+                + "<div class=g>" + tiles + "</div>" + (priv ? "" : links) + "</body></html>";
     }
 
     // ------------------------------------------------------------------ menu
     private void showMenu(View anchor) {
         PopupMenu pm = new PopupMenu(this, anchor);
         Menu m = pm.getMenu();
-        m.add(0, 1, 0, "New tab");
-        m.add(0, 2, 0, "New private tab");
-        if (cur != null && cur.wv.canGoForward()) m.add(0, 3, 0, "Forward →");
-        m.add(0, 4, 0, "Reload");
         boolean web = cur != null && cur.url != null && cur.url.startsWith("http");
+        m.add(0, 1, 0, t("New tab"));
+        m.add(0, 2, 0, "🕶 " + t("New private tab"));
+        if (cur != null && cur.wv.canGoForward()) m.add(0, 3, 0, t("Forward") + " →");
         if (web) {
-            m.add(0, 5, 0, isBookmarked(cur.url) ? "★ Remove bookmark" : "☆ Bookmark this page");
-            m.add(0, 6, 0, "Share");
-            m.add(0, 7, 0, "Find in page");
-            m.add(0, 8, 0, "Desktop site").setCheckable(true).setChecked(cur.desktop);
+            m.add(0, 5, 0, data.findBookmark(cur.url) != null ? "★ " + t("Edit bookmark") : "☆ " + t("Bookmark this page"));
+            m.add(0, 6, 0, t("Share"));
+            m.add(0, 7, 0, t("Find in page"));
+            m.add(0, 14, 0, "📖 " + t("Reader view"));
+            m.add(0, 8, 0, t("Desktop site")).setCheckable(true).setChecked(cur.desktop);
+            m.add(0, 15, 0, t("Add to home screen"));
         }
-        m.add(0, 9, 0, "Bookmarks");
-        m.add(0, 10, 0, "History");
-        m.add(0, 11, 0, "Downloads");
-        if (web) m.add(0, 12, 0, "🛡 Blocked on this page: " + cur.blocked);
-        m.add(0, 13, 0, "Settings");
+        m.add(0, 9, 0, t("Bookmarks"));
+        m.add(0, 10, 0, t("History"));
+        m.add(0, 16, 0, t("Passwords"));
+        m.add(0, 11, 0, t("Downloads"));
+        m.add(0, 17, 0, "☁ " + (vault.signedIn() ? vault.user : t("NoamAccount")));
+        if (web) m.add(0, 12, 0, "🛡 " + f("Blocked on this page: {0}", cur.blocked));
+        m.add(0, 13, 0, t("Settings"));
         pm.setOnMenuItemClickListener(it -> { menuAction(it.getItemId()); return true; });
         pm.show();
     }
@@ -534,26 +811,29 @@ public class MainActivity extends Activity {
             case 1: newTab(null, false, true); break;
             case 2: newTab(null, true, true); break;
             case 3: cur.wv.goForward(); break;
-            case 4: if (cur.url == null || cur.url.startsWith(START)) openStart(cur); else cur.wv.reload(); break;
-            case 5: toggleBookmark(); break;
+            case 5: bookmarkThis(); break;
             case 6: share(cur.url); break;
             case 7: findBar.setVisibility(View.VISIBLE); findText.requestFocus(); cur.wv.setFindListener((a, n, done) -> findCount.setText(n == 0 ? "0" : (a + 1) + "/" + n)); break;
             case 8: setDesktop(cur, !cur.desktop); break;
-            case 9: showBookmarks(); break;
+            case 9: showBookmarks(""); break;
             case 10: showHistory(); break;
             case 11: startActivity(new Intent(DownloadManager.ACTION_VIEW_DOWNLOADS)); break;
-            case 12: toast(cur.blocked + " ads and trackers blocked on this page"); break;
+            case 12: toast(f("{0} ads and trackers blocked on this page", cur.blocked)); break;
             case 13: showSettings(); break;
+            case 14: reader(); break;
+            case 15: addToHome(); break;
+            case 16: unlockThen(this::showPasswords); break;
+            case 17: showAccount(); break;
         }
     }
 
-    private void setDesktop(Tab t, boolean on) {
-        t.desktop = on;
-        WebSettings s = t.wv.getSettings();
+    private void setDesktop(Tab tb, boolean on) {
+        tb.desktop = on;
+        WebSettings s = tb.wv.getSettings();
         String ua = WebSettings.getDefaultUserAgent(this).replace("; wv)", ")").replaceAll("Version/\\S+ ", "");
         s.setUserAgentString(on ? "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) " + ua.replaceAll(".*(Chrome/\\S+).*", "$1") + " Safari/537.36" : ua);
         s.setUseWideViewPort(true); s.setLoadWithOverviewMode(true);
-        t.wv.reload();
+        tb.wv.reload();
     }
 
     private void closeFind() {
@@ -562,119 +842,201 @@ public class MainActivity extends Activity {
         ((InputMethodManager) getSystemService(INPUT_METHOD_SERVICE)).hideSoftInputFromWindow(findText.getWindowToken(), 0);
     }
 
+    // reader view: just the article, in big clean text
+    private static final String READER_JS = "(function(){var best=null,score=0;document.querySelectorAll('article,main,div,section').forEach(function(el){var s=0;el.querySelectorAll(':scope > p, :scope > div > p').forEach(function(p){s+=p.innerText.length});if(s>score){score=s;best=el}});"
+            + "if(!best||score<500)return null;var c=best.cloneNode(true);c.querySelectorAll('script,style,iframe,form,nav,aside,button,svg,noscript,input,select,textarea,object,embed').forEach(function(x){x.remove()});"
+            + "c.querySelectorAll('*').forEach(function(e){[].slice.call(e.attributes).forEach(function(a){if(/^on/i.test(a.name)||a.name=='style'||a.name=='class'||a.name=='id'||(a.name=='href'&&/^\\s*javascript:/i.test(a.value)))e.removeAttribute(a.name)});if(e.tagName=='IMG'){if(e.dataset&&e.dataset.src)e.src=e.dataset.src;e.removeAttribute('srcset')}});"
+            + "var h=document.querySelector('h1');return JSON.stringify({title:(h&&h.innerText)||document.title,html:c.innerHTML,site:location.hostname})})()";
+
+    private void reader() {
+        final Tab tb = cur; if (tb == null) return;
+        tb.wv.evaluateJavascript(READER_JS, res -> {
+            try {
+                if (res == null || res.equals("null")) { toast(t("Can’t open reader view on this page.")); return; }
+                JSONObject o = new JSONObject(new org.json.JSONTokener(res).nextValue().toString());
+                boolean dk = darkUi;
+                String html = "<!doctype html><html dir=auto><head><meta name=viewport content='width=device-width,initial-scale=1'><meta http-equiv=Content-Security-Policy content=\"script-src 'none'\"><title>" + esc(o.optString("title")) + "</title><style>"
+                        + "body{margin:0 auto;max-width:680px;padding:22px 20px 60px;font:19px/1.65 Georgia,'Noto Serif',serif;background:" + (dk ? "#17142A" : "#FBF8F1") + ";color:" + (dk ? "#E9E5F8" : "#24201A") + "}"
+                        + "h1{font:700 27px/1.25 system-ui,sans-serif;margin:6px 0 4px}small{opacity:.6;font:13px system-ui,sans-serif}img,video,figure{max-width:100%;height:auto}a{color:" + ACCENT + "}pre{white-space:pre-wrap}"
+                        + "</style></head><body><small>📖 " + esc(o.optString("site")) + "</small><h1>" + esc(o.optString("title")) + "</h1>" + o.optString("html") + "</body></html>";
+                tb.wv.loadDataWithBaseURL(tb.url, html, "text/html", "utf-8", tb.url);
+            } catch (Exception e) { toast(t("Can’t open reader view on this page.")); }
+        });
+    }
+
+    private void addToHome() {
+        if (Build.VERSION.SDK_INT < 26 || cur == null) return;
+        ShortcutManager sm = getSystemService(ShortcutManager.class);
+        if (sm == null || !sm.isRequestPinShortcutSupported()) return;
+        Icon icon = cur.icon != null ? Icon.createWithBitmap(Bitmap.createScaledBitmap(cur.icon, 96, 96, true)) : Icon.createWithResource(this, R.mipmap.ic_launcher);
+        Intent open = new Intent(Intent.ACTION_VIEW, Uri.parse(cur.url), this, MainActivity.class);
+        String label = TextUtils.isEmpty(cur.title) ? Uri.parse(cur.url).getHost() : cur.title;
+        ShortcutInfo info = new ShortcutInfo.Builder(this, "site-" + Math.abs(cur.url.hashCode())).setShortLabel(label.length() > 24 ? label.substring(0, 24) : label).setIcon(icon).setIntent(open).build();
+        sm.requestPinShortcut(info, null);
+    }
+
+    // ------------------------------------------------------------------ settings
     private void showSettings() {
         String engine = prefs.getString("engine", "duckduckgo");
         String engineName = ENGINES[0][1];
         for (String[] e : ENGINES) if (e[0].equals(engine)) engineName = e[1];
+        String dark = prefs.getString("dark", "auto"), lang = prefs.getString("lang", "auto");
         String[] items = {
-                "Search engine: " + engineName,
-                (prefs.getBoolean("adblock", true) ? "✓ " : "✗ ") + "Block ads and trackers",
-                (prefs.getBoolean("block3p", true) ? "✓ " : "✗ ") + "Block third-party cookies",
-                (prefs.getBoolean("restore", true) ? "✓ " : "✗ ") + "Reopen my tabs when I start",
-                "Make NoamBrowser my default browser",
-                "Clear browsing data…",
-                "About NoamBrowser",
+                "☁ " + (vault.signedIn() ? f("Signed in as {0}", vault.user) : t("NoamAccount")),
+                t("Search engine") + ": " + engineName,
+                (prefs.getBoolean("adblock", true) ? "✓ " : "✗ ") + t("Block ads and trackers"),
+                (prefs.getBoolean("block3p", true) ? "✓ " : "✗ ") + t("Block third-party cookies"),
+                (prefs.getBoolean("savePasswords", true) ? "✓ " : "✗ ") + t("Offer to save passwords"),
+                (prefs.getBoolean("restore", true) ? "✓ " : "✗ ") + t("Reopen my tabs when I start"),
+                "🌙 " + t("Dark mode") + ": " + t(dark.equals("on") ? "On" : dark.equals("off") ? "Off" : "Follow the phone"),
+                "🔠 " + t("Text size") + ": " + prefs.getInt("textZoom", 100) + "%",
+                "🌐 " + t("Language") + ": " + (lang.equals("he") ? "עברית" : lang.equals("en") ? "English" : t("Follow the phone")),
+                t("Make NoamBrowser my default browser"),
+                t("Clear browsing data"),
+                t("Check for updates"),
+                t("About NoamBrowser"),
         };
-        new AlertDialog.Builder(this).setTitle("Settings").setItems(items, (d, w) -> {
+        new AlertDialog.Builder(this).setTitle(t("Settings")).setItems(items, (d, w) -> {
             switch (w) {
-                case 0: {
+                case 0: showAccount(); break;
+                case 1: {
                     String[] names = new String[ENGINES.length]; int sel = 0;
                     for (int i = 0; i < ENGINES.length; i++) { names[i] = ENGINES[i][1]; if (ENGINES[i][0].equals(engine)) sel = i; }
-                    new AlertDialog.Builder(this).setTitle("Search engine").setSingleChoiceItems(names, sel, (dd, i) -> { prefs.edit().putString("engine", ENGINES[i][0]).apply(); dd.dismiss(); }).show();
+                    new AlertDialog.Builder(this).setTitle(t("Search engine")).setSingleChoiceItems(names, sel, (dd, i) -> { prefs.edit().putString("engine", ENGINES[i][0]).apply(); dd.dismiss(); showSettings(); }).show();
                     break;
                 }
-                case 1: flip("adblock", true); break;
-                case 2: {
-                    flip("block3p", true);
-                    for (Tab t : tabs) CookieManager.getInstance().setAcceptThirdPartyCookies(t.wv, !prefs.getBoolean("block3p", true));
+                case 2: flip("adblock"); showSettings(); break;
+                case 3: flip("block3p"); for (Tab x : tabs) CookieManager.getInstance().setAcceptThirdPartyCookies(x.wv, !prefs.getBoolean("block3p", true)); showSettings(); break;
+                case 4: flip("savePasswords"); showSettings(); break;
+                case 5: flip("restore"); showSettings(); break;
+                case 6: {
+                    String[] opts = {t("Follow the phone"), t("On"), t("Off")}; String[] keys = {"auto", "on", "off"};
+                    int sel = dark.equals("on") ? 1 : dark.equals("off") ? 2 : 0;
+                    new AlertDialog.Builder(this).setTitle(t("Dark mode")).setSingleChoiceItems(opts, sel, (dd, i) -> { prefs.edit().putString("dark", keys[i]).apply(); dd.dismiss(); saveTabs(); recreate(); }).show();
                     break;
                 }
-                case 3: flip("restore", true); break;
-                case 4: {
-                    try { startActivity(new Intent(Settings.ACTION_MANAGE_DEFAULT_APPS_SETTINGS)); toast("Tap “Browser app” and pick NoamBrowser"); }
+                case 7: {
+                    String[] opts = {"85%", "100%", "115%", "130%", "150%"}; int[] vals = {85, 100, 115, 130, 150};
+                    int sel = 1; for (int i = 0; i < vals.length; i++) if (vals[i] == prefs.getInt("textZoom", 100)) sel = i;
+                    new AlertDialog.Builder(this).setTitle(t("Text size")).setSingleChoiceItems(opts, sel, (dd, i) -> { prefs.edit().putInt("textZoom", vals[i]).apply(); for (Tab x : tabs) x.wv.getSettings().setTextZoom(vals[i]); dd.dismiss(); }).show();
+                    break;
+                }
+                case 8: {
+                    String[] opts = {t("Follow the phone"), "English", "עברית"}; String[] keys = {"auto", "en", "he"};
+                    int sel = lang.equals("en") ? 1 : lang.equals("he") ? 2 : 0;
+                    new AlertDialog.Builder(this).setTitle(t("Language")).setSingleChoiceItems(opts, sel, (dd, i) -> { prefs.edit().putString("lang", keys[i]).apply(); dd.dismiss(); saveTabs(); recreate(); }).show();
+                    break;
+                }
+                case 9: {
+                    try { startActivity(new Intent(Settings.ACTION_MANAGE_DEFAULT_APPS_SETTINGS)); toast(t("Tap “Browser app” and pick NoamBrowser")); }
                     catch (Exception e) { startActivity(new Intent(Settings.ACTION_SETTINGS)); }
                     break;
                 }
-                case 5: clearData(); break;
-                case 6: {
-                    String v = "";
-                    try { v = getPackageManager().getPackageInfo(getPackageName(), 0).versionName; } catch (Exception ignored) { }
-                    new AlertDialog.Builder(this).setTitle("NoamBrowser " + v).setMessage("A private browser by Noam. Ads and trackers are blocked, and nothing you do is sent to the developer.\n\nnoamtoder.com")
-                            .setPositiveButton("OK", null).setNeutralButton("Check for updates", (x, y) -> newTab("https://github.com/ntoder/NoamBrowser/releases/latest", false, false)).show();
+                case 10: clearData(); break;
+                case 11: checkUpdate(true); break;
+                case 12: {
+                    new AlertDialog.Builder(this).setTitle("NoamBrowser " + version()).setMessage(t("A private browser by Noam. Ads and trackers are blocked, and nothing you do is sent to the developer.") + "\n\nnoamtoder.com")
+                            .setPositiveButton(t("OK"), null).setNeutralButton(t("Check for updates"), (x, y) -> checkUpdate(true)).show();
                     break;
                 }
             }
         }).show();
     }
 
-    private void flip(String k, boolean def) {
-        boolean v = !prefs.getBoolean(k, def);
-        prefs.edit().putBoolean(k, v).apply();
-        toast((v ? "On: " : "Off: ") + k.replace("adblock", "blocking ads").replace("block3p", "blocking third-party cookies").replace("restore", "reopening tabs"));
-    }
+    private String version() { try { return getPackageManager().getPackageInfo(getPackageName(), 0).versionName; } catch (Exception e) { return ""; } }
+
+    private void flip(String k) { prefs.edit().putBoolean(k, !prefs.getBoolean(k, true)).apply(); }
 
     private void clearData() {
-        String[] items = {"History", "Cookies and site data", "Cached images and files"};
+        String[] items = {t("History"), t("Cookies and site data"), t("Cached images and files")};
         boolean[] on = {true, true, true};
-        new AlertDialog.Builder(this).setTitle("Clear browsing data").setMultiChoiceItems(items, on, (d, w, c) -> on[w] = c)
-                .setPositiveButton("Clear", (d, w) -> {
-                    if (on[0]) { prefs.edit().putString("history", "[]").apply(); for (Tab t : tabs) t.wv.clearHistory(); WebViewDatabase.getInstance(this).clearFormData(); }
+        new AlertDialog.Builder(this).setTitle(t("Clear browsing data")).setMultiChoiceItems(items, on, (d, w, c) -> on[w] = c)
+                .setPositiveButton(t("Clear"), (d, w) -> {
+                    if (on[0]) { data.history = new JSONArray(); data.saveHistory(); for (Tab x : tabs) x.wv.clearHistory(); WebViewDatabase.getInstance(this).clearFormData(); }
                     if (on[1]) { CookieManager.getInstance().removeAllCookies(null); WebStorage.getInstance().deleteAllData(); }
-                    if (on[2]) for (Tab t : tabs) t.wv.clearCache(true);
-                    toast("Cleared");
-                }).setNegativeButton("Cancel", null).show();
+                    if (on[2]) for (Tab x : tabs) x.wv.clearCache(true);
+                    toast(t("Cleared"));
+                }).setNegativeButton(t("Cancel"), null).show();
     }
 
-    // ------------------------------------------------------------------ bookmarks & history (kept on this phone)
-    private JSONArray arr(String k) { try { return new JSONArray(prefs.getString(k, "[]")); } catch (Exception e) { return new JSONArray(); } }
-
-    private boolean isBookmarked(String url) {
-        JSONArray b = arr("bookmarks");
-        for (int i = 0; i < b.length(); i++) if (url.equals(b.optJSONObject(i).optString("url"))) return true;
-        return false;
+    // ------------------------------------------------------------------ bookmarks (with folders, like on your computer)
+    private void bookmarkThis() {
+        JSONObject b = data.findBookmark(cur.url);
+        if (b == null) { data.addBookmark(cur.url, cur.title, MOBILE); toast("★ " + t("Bookmarked")); syncSoon(3000); b = data.findBookmark(cur.url); }
+        editBookmark(b);
     }
 
-    private void toggleBookmark() {
-        JSONArray b = arr("bookmarks"), out = new JSONArray();
-        boolean removed = false;
-        for (int i = 0; i < b.length(); i++) { JSONObject o = b.optJSONObject(i); if (cur.url.equals(o.optString("url"))) removed = true; else out.put(o); }
-        if (!removed) {
-            try { out.put(new JSONObject().put("url", cur.url).put("title", TextUtils.isEmpty(cur.title) ? cur.url : cur.title)); } catch (Exception ignored) { }
-        }
-        prefs.edit().putString("bookmarks", out.toString()).apply();
-        toast(removed ? "Bookmark removed" : "Bookmarked ★");
+    private void editBookmark(JSONObject b) {
+        if (b == null) return;
+        LinearLayout box = new LinearLayout(this); box.setOrientation(LinearLayout.VERTICAL); box.setPadding(dp(20), dp(8), dp(20), 0);
+        EditText name = new EditText(this); name.setText(b.optString("title")); name.setHint(t("Name"));
+        box.addView(name);
+        TextView fl = new TextView(this); fl.setText(t("Folder")); fl.setPadding(0, dp(10), 0, 0); box.addView(fl);
+        List<String> folders = data.allFolders(); if (!folders.contains(MOBILE)) folders.add(MOBILE);
+        List<String> labels = new ArrayList<>(); for (String x : folders) labels.add(x.isEmpty() ? t("Bookmarks bar") : x);
+        Spinner sp = new Spinner(this); sp.setAdapter(new ArrayAdapter<>(this, android.R.layout.simple_spinner_dropdown_item, labels));
+        sp.setSelection(Math.max(0, folders.indexOf(b.optString("folder", ""))));
+        box.addView(sp);
+        new AlertDialog.Builder(this).setTitle(t("Edit bookmark")).setView(box)
+                .setPositiveButton(t("Save"), (d, w) -> { data.editBookmark(b, name.getText().toString().trim(), folders.get(sp.getSelectedItemPosition())); syncSoon(3000); })
+                .setNeutralButton(t("Remove bookmark"), (d, w) -> { data.removeBookmark(b); toast(t("Bookmark removed")); syncSoon(3000); })
+                .setNegativeButton(t("Cancel"), null).show();
     }
 
-    private void showBookmarks() {
-        JSONArray b = arr("bookmarks");
-        if (b.length() == 0) { toast("No bookmarks yet. Use ☆ in the menu to add one."); return; }
-        List<String> names = new ArrayList<>();
-        for (int i = 0; i < b.length(); i++) names.add("★ " + b.optJSONObject(i).optString("title"));
-        listDialog("Bookmarks · long-press to delete", names, pos -> cur.wv.loadUrl(b.optJSONObject(pos).optString("url")), pos -> {
-            JSONArray out = new JSONArray(); for (int i = 0; i < b.length(); i++) if (i != pos) out.put(b.optJSONObject(i));
-            prefs.edit().putString("bookmarks", out.toString()).apply(); toast("Deleted"); showBookmarks();
-        });
+    private void showBookmarks(String folder) {
+        if (data.bookmarks.length() == 0) { toast(t("No bookmarks yet")); return; }
+        final List<String> subs = data.subfolders(folder);
+        final List<JSONObject> items = data.inFolder(folder);
+        List<String> labels = new ArrayList<>();
+        if (!folder.isEmpty()) labels.add("‹ " + (folder.contains(Data.SEP) ? folder.substring(folder.lastIndexOf(Data.SEP) + Data.SEP.length()) : folder));
+        for (String s : subs) labels.add("📁 " + s.substring(s.lastIndexOf(Data.SEP) < 0 ? 0 : s.lastIndexOf(Data.SEP) + Data.SEP.length()));
+        for (JSONObject b : items) labels.add("★ " + b.optString("title"));
+        final int off = folder.isEmpty() ? 0 : 1;
+        String title = folder.isEmpty() ? t("Bookmarks") : folder;
+        listDialog(title, labels, pos -> {
+            if (pos < off) { int k = folder.lastIndexOf(Data.SEP); showBookmarks(k < 0 ? "" : folder.substring(0, k)); }
+            else if (pos - off < subs.size()) showBookmarks(subs.get(pos - off));
+            else openHere(items.get(pos - off - subs.size()).optString("url"));
+        }, pos -> { if (pos - off >= subs.size()) editBookmark(items.get(pos - off - subs.size())); });
     }
 
-    private void addHistory(String url, String title) {
-        JSONArray h = arr("history");
-        if (h.length() > 0 && url.equals(h.optJSONObject(h.length() - 1).optString("url"))) return;
-        try { h.put(new JSONObject().put("url", url).put("title", title == null ? url : title).put("t", System.currentTimeMillis())); } catch (Exception ignored) { }
-        JSONArray out = h;
-        if (h.length() > 1500) { out = new JSONArray(); for (int i = h.length() - 1500; i < h.length(); i++) out.put(h.optJSONObject(i)); }
-        prefs.edit().putString("history", out.toString()).apply();
-    }
+    private void openHere(String url) { if (cur == null) newTab(url, false, false); else cur.wv.loadUrl(url); }
 
+    // ------------------------------------------------------------------ history
     private void showHistory() {
-        JSONArray h = arr("history");
-        if (h.length() == 0) { toast("No history yet"); return; }
-        List<String> names = new ArrayList<>(); List<String> urls = new ArrayList<>();
-        java.text.DateFormat df = android.text.format.DateFormat.getTimeFormat(this);
-        for (int i = h.length() - 1; i >= 0 && names.size() < 300; i--) {
-            JSONObject o = h.optJSONObject(i);
-            names.add(df.format(new java.util.Date(o.optLong("t"))) + "  " + o.optString("title")); urls.add(o.optString("url"));
-        }
-        listDialog("History", names, pos -> cur.wv.loadUrl(urls.get(pos)), null);
+        if (data.history.length() == 0) { toast(t("No history yet")); return; }
+        LinearLayout box = new LinearLayout(this); box.setOrientation(LinearLayout.VERTICAL);
+        EditText search = new EditText(this); search.setHint("🔍 " + t("Search history")); search.setSingleLine(true);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT); lp.setMargins(dp(16), 0, dp(16), 0);
+        box.addView(search, lp);
+        ListView list = new ListView(this);
+        box.addView(list, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(420)));
+        final List<String> urls = new ArrayList<>();
+        Runnable fill = () -> {
+            String q = search.getText().toString().trim().toLowerCase(Locale.ROOT);
+            List<String> names = new ArrayList<>(); urls.clear();
+            Calendar c = Calendar.getInstance(); c.set(Calendar.HOUR_OF_DAY, 0); c.set(Calendar.MINUTE, 0); c.set(Calendar.SECOND, 0);
+            long today = c.getTimeInMillis(), yesterday = today - 86400_000L; String lastGroup = "";
+            java.text.DateFormat tf = android.text.format.DateFormat.getTimeFormat(this), df = android.text.format.DateFormat.getMediumDateFormat(this);
+            for (int i = data.history.length() - 1; i >= 0 && names.size() < 400; i--) {
+                JSONObject o = data.history.optJSONObject(i); String u = o.optString("url"), ti = o.optString("title");
+                if (!q.isEmpty() && !u.toLowerCase(Locale.ROOT).contains(q) && !ti.toLowerCase(Locale.ROOT).contains(q)) continue;
+                long tm = o.optLong("t"); String g = tm >= today ? t("Today") : tm >= yesterday ? t("Yesterday") : df.format(new java.util.Date(tm));
+                if (!g.equals(lastGroup)) { names.add("— " + g + " —"); urls.add(null); lastGroup = g; }
+                names.add(tf.format(new java.util.Date(tm)) + "  " + ti); urls.add(u);
+            }
+            list.setAdapter(new ArrayAdapter<>(this, android.R.layout.simple_list_item_1, names));
+        };
+        fill.run();
+        search.addTextChangedListener(new TextWatcher() {
+            public void beforeTextChanged(CharSequence s, int a, int b, int c) { }
+            public void onTextChanged(CharSequence s, int a, int b, int c) { fill.run(); }
+            public void afterTextChanged(Editable e) { }
+        });
+        AlertDialog d = new AlertDialog.Builder(this).setTitle(t("History")).setView(box).setNegativeButton(t("Close"), null)
+                .setNeutralButton(t("Clear history"), (x, y) -> { data.history = new JSONArray(); data.saveHistory(); toast(t("Cleared")); }).create();
+        list.setOnItemClickListener((p, v, pos, id) -> { if (urls.get(pos) != null) { d.dismiss(); openHere(urls.get(pos)); } });
+        d.show();
     }
 
     interface IntCb { void run(int i); }
@@ -682,32 +1044,205 @@ public class MainActivity extends Activity {
     private void listDialog(String title, List<String> items, IntCb tap, IntCb longTap) {
         ListView list = new ListView(this);
         list.setAdapter(new ArrayAdapter<>(this, android.R.layout.simple_list_item_1, items));
-        AlertDialog d = new AlertDialog.Builder(this).setTitle(title).setView(list).setNegativeButton("Close", null).create();
+        AlertDialog d = new AlertDialog.Builder(this).setTitle(title).setView(list).setNegativeButton(t("Close"), null).create();
         list.setOnItemClickListener((p, v, pos, id) -> { d.dismiss(); tap.run(pos); });
         if (longTap != null) list.setOnItemLongClickListener((p, v, pos, id) -> { d.dismiss(); longTap.run(pos); return true; });
         d.show();
     }
 
+    // ------------------------------------------------------------------ saved passwords (after unlocking the phone)
+    @SuppressWarnings("deprecation")
+    private void unlockThen(Runnable r) {
+        KeyguardManager km = (KeyguardManager) getSystemService(KEYGUARD_SERVICE);
+        if (km == null || !km.isDeviceSecure()) { r.run(); return; }
+        Intent i = km.createConfirmDeviceCredentialIntent(t("Confirm it’s you"), t("Unlock your phone to see your passwords"));
+        if (i == null) { r.run(); return; }
+        afterUnlock = r;
+        startActivityForResult(i, REQ_UNLOCK);
+    }
+
+    private void showPasswords() {
+        if (data.passwords.length() == 0) { new AlertDialog.Builder(this).setTitle(t("Passwords")).setMessage(t("No saved passwords yet. When you log in to a site, NoamBrowser offers to save it.")).setPositiveButton(t("OK"), null).show(); return; }
+        List<JSONObject> all = new ArrayList<>(); for (int i = 0; i < data.passwords.length(); i++) all.add(data.passwords.optJSONObject(i));
+        all.sort((a, b) -> a.optString("origin").compareTo(b.optString("origin")));
+        List<String> labels = new ArrayList<>();
+        for (JSONObject p : all) labels.add("🔑 " + Uri.parse(p.optString("origin")).getHost() + "\n     " + p.optString("username"));
+        listDialog(t("Passwords"), labels, pos -> {
+            JSONObject p = all.get(pos);
+            String[] acts = {t("Copy username"), t("Copy password"), t("Show password"), t("Open"), t("Delete password")};
+            new AlertDialog.Builder(this).setTitle(Uri.parse(p.optString("origin")).getHost() + " · " + p.optString("username")).setItems(acts, (d, w) -> {
+                if (w == 0) copy(p.optString("username"));
+                else if (w == 1) copy(p.optString("password"));
+                else if (w == 2) new AlertDialog.Builder(this).setMessage(p.optString("password")).setPositiveButton(t("OK"), null).show();
+                else if (w == 3) newTab(p.optString("origin"), false, false);
+                else { data.removePassword(p); toast(t("Delete")); }
+            }).show();
+        }, null);
+    }
+
+    // ------------------------------------------------------------------ NoamAccount
+    private boolean syncing = false;
+    private final Runnable periodic = new Runnable() { public void run() { if (vault.signedIn()) syncSoon(0); ui.postDelayed(this, 5 * 60_000); } };
+    private final Runnable syncNow = this::syncInBackground;
+    private void syncSoon(long ms) { if (vault == null || !vault.signedIn()) return; ui.removeCallbacks(syncNow); ui.postDelayed(syncNow, ms); }
+    private void syncInBackground() {
+        if (syncing || !vault.signedIn()) return;
+        syncing = true;
+        new Thread(() -> {
+            String got = "";
+            try { got = vault.sync(); } catch (Exception ignored) { }
+            final String g = got;
+            ui.post(() -> {
+                syncing = false;
+                if (g.contains("bookmarks") || g.contains("history")) for (Tab x : tabs) if (isStart(x) && x.url.startsWith(START)) openStart(x);
+                if (accountRefresh != null) accountRefresh.run();
+            });
+        }).start();
+    }
+    private Runnable accountRefresh;
+
+    private void showAccount() {
+        LinearLayout box = new LinearLayout(this); box.setOrientation(LinearLayout.VERTICAL); box.setPadding(dp(22), dp(8), dp(22), dp(4));
+        ScrollView sv = new ScrollView(this); sv.addView(box);
+        AlertDialog.Builder b = new AlertDialog.Builder(this).setTitle("☁ NoamAccount").setView(sv);
+        if (!vault.signedIn()) {
+            TextView about = new TextView(this); about.setText(t("Sign in with the same NoamAccount as on your computer. Bookmarks, history and passwords sync, encrypted so only you can read them.")); about.setPadding(0, 0, 0, dp(10));
+            box.addView(about);
+            EditText user = new EditText(this); user.setHint(t("Username")); user.setSingleLine(true); user.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS); box.addView(user);
+            EditText pass = new EditText(this); pass.setHint(t("Password")); pass.setSingleLine(true); pass.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD); box.addView(pass);
+            TextView err = new TextView(this); err.setTextColor(Color.parseColor("#D33")); err.setPadding(0, dp(6), 0, 0); box.addView(err);
+            AlertDialog d = b.setPositiveButton(t("Sign in"), null).setNeutralButton(t("Create account"), null).setNegativeButton(t("Cancel"), null).create();
+            d.setOnShowListener(x -> {
+                View.OnClickListener go = v -> {
+                    boolean create = v == d.getButton(AlertDialog.BUTTON_NEUTRAL);
+                    String u = user.getText().toString(), p = pass.getText().toString();
+                    if (u.trim().isEmpty() || p.isEmpty()) return;
+                    err.setTextColor(fg()); err.setText(t("Signing in… (this takes a few seconds)"));
+                    d.getButton(AlertDialog.BUTTON_POSITIVE).setEnabled(false); d.getButton(AlertDialog.BUTTON_NEUTRAL).setEnabled(false);
+                    new Thread(() -> {
+                        String e = null;
+                        try { vault.signIn(u, p, create); } catch (Exception ex) { e = ex.getMessage(); }
+                        final String fe = e;
+                        ui.post(() -> {
+                            if (fe != null && !vault.signedIn()) { err.setTextColor(Color.parseColor("#D33")); err.setText(fe); d.getButton(AlertDialog.BUTTON_POSITIVE).setEnabled(true); d.getButton(AlertDialog.BUTTON_NEUTRAL).setEnabled(true); return; }
+                            d.dismiss(); toast(f("Signed in as {0}", vault.user));
+                            for (Tab tb : tabs) if (isStart(tb) && tb.url.startsWith(START)) openStart(tb);
+                            showAccount();
+                        });
+                    }).start();
+                };
+                d.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(go);
+                d.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener(go);
+            });
+            d.show();
+            return;
+        }
+        TextView who = new TextView(this); who.setTextSize(17); who.setTypeface(Typeface.DEFAULT_BOLD); who.setText(f("Signed in as {0}", vault.user)); box.addView(who);
+        TextView state = new TextView(this); state.setPadding(0, dp(4), 0, dp(10)); box.addView(state);
+        Switch sp = new Switch(this); sp.setText(t("Sync passwords")); sp.setChecked(vault.syncPasswords()); sp.setOnCheckedChangeListener((v, c) -> prefs.edit().putBoolean("syncPasswords", c).apply()); box.addView(sp);
+        Switch sh = new Switch(this); sh.setText(t("Sync history")); sh.setChecked(vault.syncHistory()); sh.setOnCheckedChangeListener((v, c) -> prefs.edit().putBoolean("syncHistory", c).apply()); box.addView(sh);
+        TextView devs = new TextView(this); devs.setPadding(0, dp(12), 0, 0); box.addView(devs);
+        accountRefresh = () -> {
+            state.setText(syncing ? t("Syncing…") : !vault.error.isEmpty() ? "⚠ " + vault.error : vault.last == 0 ? t("Never synced") : f("Last synced: {0}", android.text.format.DateUtils.getRelativeTimeSpanString(vault.last)));
+            StringBuilder s = new StringBuilder(t("Your devices") + ":\n");
+            for (int i = 0; i < vault.devices.length(); i++) { JSONObject dv = vault.devices.optJSONObject(i); if (dv == null) continue; s.append("• ").append(dv.optString("name")).append(vault.deviceId().equals(dv.optString("device")) ? " (" + t("this phone") + ")" : "").append("\n"); }
+            devs.setText(s.toString().trim());
+        };
+        accountRefresh.run();
+        AlertDialog d = b.setPositiveButton(t("Sync now"), null).setNeutralButton(t("Sign out"), (x, y) -> {
+            CheckBox cb = new CheckBox(this); cb.setText(t("Remove this phone from your account too")); cb.setChecked(true);
+            LinearLayout w = new LinearLayout(this); w.setPadding(dp(20), dp(10), dp(20), 0); w.addView(cb);
+            new AlertDialog.Builder(this).setTitle(t("Sign out")).setView(w).setPositiveButton(t("Sign out"), (q, r) -> new Thread(() -> { vault.signOut(cb.isChecked()); ui.post(() -> { for (Tab tb : tabs) if (isStart(tb) && tb.url.startsWith(START)) openStart(tb); toast(t("Sign out")); }); }).start()).setNegativeButton(t("Cancel"), null).show();
+        }).setNegativeButton(t("Close"), null).create();
+        d.setOnShowListener(x -> d.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> { syncSoon(0); state.setText(t("Syncing…")); }));
+        d.setOnDismissListener(x -> accountRefresh = null);
+        d.show();
+    }
+
+    // ------------------------------------------------------------------ updates (from GitHub releases)
+    private void checkUpdate(boolean manual) {
+        prefs.edit().putLong("updateChecked", System.currentTimeMillis()).apply();
+        new Thread(() -> {
+            String err = null, newer = null, apk = null;
+            try {
+                HttpURLConnection h = (HttpURLConnection) new URL("https://api.github.com/repos/ntoder/NoamBrowser/releases/latest").openConnection();
+                h.setRequestProperty("Accept", "application/vnd.github+json"); h.setConnectTimeout(12000); h.setReadTimeout(20000);
+                StringBuilder sb = new StringBuilder();
+                try (BufferedReader r = new BufferedReader(new InputStreamReader(h.getInputStream()))) { String l; while ((l = r.readLine()) != null) sb.append(l); }
+                JSONObject rel = new JSONObject(sb.toString());
+                String tag = rel.optString("tag_name").replaceFirst("^v", "");
+                JSONArray assets = rel.optJSONArray("assets");
+                for (int i = 0; assets != null && i < assets.length(); i++) { String n = assets.getJSONObject(i).optString("name"); if (n.endsWith("-android.apk")) apk = assets.getJSONObject(i).optString("browser_download_url"); }
+                if (apk != null && newerThan(tag, version())) newer = tag;
+            } catch (Exception e) { err = t("Couldn’t check for updates."); }
+            final String fe = err, fn = newer, fa = apk;
+            ui.post(() -> {
+                if (fn != null) prompt("⬆ " + f("NoamBrowser {0} is available.", fn), new String[]{t("Update"), t("Not now")}, new Runnable[]{() -> installUpdate(fa, fn), null});
+                else if (manual) toast(fe != null ? fe : t("You have the newest version."));
+            });
+        }).start();
+    }
+    static boolean newerThan(String a, String b) {
+        String[] x = a.split("\\."), y = b.split("\\.");
+        for (int i = 0; i < Math.max(x.length, y.length); i++) {
+            int p = i < x.length ? parse(x[i]) : 0, q = i < y.length ? parse(y[i]) : 0;
+            if (p != q) return p > q;
+        }
+        return false;
+    }
+    private static int parse(String s) { try { return Integer.parseInt(s.replaceAll("\\D.*", "")); } catch (Exception e) { return 0; } }
+
+    private void installUpdate(String url, String ver) {
+        if (Build.VERSION.SDK_INT >= 26 && !getPackageManager().canRequestPackageInstalls()) {
+            toast(t("Allow NoamBrowser to install updates, then tap Update again."));
+            startActivity(new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:" + getPackageName())));
+            ui.postDelayed(() -> checkUpdate(false), 15000);
+            return;
+        }
+        DownloadManager dm = (DownloadManager) getSystemService(DOWNLOAD_SERVICE);
+        DownloadManager.Request r = new DownloadManager.Request(Uri.parse(url));
+        r.setTitle("NoamBrowser " + ver); r.setMimeType("application/vnd.android.package-archive");
+        r.setDestinationInExternalFilesDir(this, Environment.DIRECTORY_DOWNLOADS, "NoamBrowser-" + ver + ".apk");
+        long id = dm.enqueue(r);
+        toast(t("Downloading the update…"));
+        ui.postDelayed(new Runnable() {
+            int tries = 0;
+            public void run() {
+                try (Cursor c = dm.query(new DownloadManager.Query().setFilterById(id))) {
+                    if (c != null && c.moveToFirst()) {
+                        int st = c.getInt(c.getColumnIndexOrThrow(DownloadManager.COLUMN_STATUS));
+                        if (st == DownloadManager.STATUS_SUCCESSFUL) {
+                            Intent i = new Intent(Intent.ACTION_VIEW).setDataAndType(dm.getUriForDownloadedFile(id), "application/vnd.android.package-archive")
+                                    .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_ACTIVITY_NEW_TASK);
+                            saveTabs(); startActivity(i); return;
+                        }
+                        if (st == DownloadManager.STATUS_FAILED) { toast(t("Couldn’t check for updates.")); return; }
+                    }
+                } catch (Exception ignored) { }
+                if (++tries < 600) ui.postDelayed(this, 1000);
+            }
+        }, 1000);
+    }
+
     // ------------------------------------------------------------------ downloads
     private String pendingDl;
     private void download(String url, String ua, String disp, String mime) {
-        if (!url.startsWith("http")) { toast("This file can’t be downloaded here."); return; }
+        if (!url.startsWith("http")) { toast(t("This file can’t be downloaded here.")); return; }
         if (Build.VERSION.SDK_INT < 29 && !has(Manifest.permission.WRITE_EXTERNAL_STORAGE)) {
             pendingDl = url; requestPermissions(new String[]{Manifest.permission.WRITE_EXTERNAL_STORAGE}, REQ_STORAGE); return;
         }
         try {
             String name = URLUtil.guessFileName(url, disp, mime);
             DownloadManager.Request r = new DownloadManager.Request(Uri.parse(url));
-            String cookies = CookieManager.getInstance().getCookie(url);
-            if (cookies != null) r.addRequestHeader("Cookie", cookies);
+            if (cur == null || !cur.priv) { String cookies = CookieManager.getInstance().getCookie(url); if (cookies != null) r.addRequestHeader("Cookie", cookies); }
             r.addRequestHeader("User-Agent", ua != null ? ua : cur.wv.getSettings().getUserAgentString());
             if (mime != null) r.setMimeType(mime);
             r.setTitle(name);
             r.setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED);
             r.setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, name);
             ((DownloadManager) getSystemService(DOWNLOAD_SERVICE)).enqueue(r);
-            toast("Downloading " + name);
-        } catch (Exception e) { toast("Couldn’t download: " + e.getMessage()); }
+            toast(f("Downloading {0}", name));
+        } catch (Exception e) { toast(e.getMessage()); }
     }
 
     // ------------------------------------------------------------------ permissions (camera, mic, location, Netflix)
@@ -718,17 +1253,19 @@ public class MainActivity extends Activity {
         for (String r : req.getResources()) res.add(r);
         // protected video (Netflix, Spotify, Disney+…) is allowed without asking, like Chrome does
         if (res.size() == 1 && res.get(0).equals(PermissionRequest.RESOURCE_PROTECTED_MEDIA_ID)) { req.grant(req.getResources()); return; }
-        List<String> android = new ArrayList<>(); List<String> words = new ArrayList<>();
-        if (res.contains(PermissionRequest.RESOURCE_VIDEO_CAPTURE)) { android.add(Manifest.permission.CAMERA); words.add("camera"); }
-        if (res.contains(PermissionRequest.RESOURCE_AUDIO_CAPTURE)) { android.add(Manifest.permission.RECORD_AUDIO); words.add("microphone"); }
-        if (words.isEmpty()) { req.grant(req.getResources()); return; }
-        new AlertDialog.Builder(this).setMessage(req.getOrigin().getHost() + " wants to use your " + TextUtils.join(" and ", words) + ".")
-                .setPositiveButton("Allow", (d, w) -> {
+        List<String> android = new ArrayList<>();
+        boolean cam = res.contains(PermissionRequest.RESOURCE_VIDEO_CAPTURE), mic = res.contains(PermissionRequest.RESOURCE_AUDIO_CAPTURE);
+        if (cam) android.add(Manifest.permission.CAMERA);
+        if (mic) android.add(Manifest.permission.RECORD_AUDIO);
+        if (!cam && !mic) { req.grant(req.getResources()); return; }
+        String what = t(cam && mic ? "camera and microphone" : cam ? "camera" : "microphone");
+        new AlertDialog.Builder(this).setMessage(f("{0} wants to use your {1}.", req.getOrigin().getHost(), what))
+                .setPositiveButton(t("Allow"), (d, w) -> {
                     List<String> need = new ArrayList<>(); for (String p : android) if (!has(p)) need.add(p);
                     if (need.isEmpty()) req.grant(req.getResources());
                     else { pendingPerm = req; requestPermissions(need.toArray(new String[0]), REQ_MEDIA); }
                 })
-                .setNegativeButton("Block", (d, w) -> req.deny()).setOnCancelListener(d -> req.deny()).show();
+                .setNegativeButton(t("Block"), (d, w) -> req.deny()).setOnCancelListener(d -> req.deny()).show();
     }
 
     @Override
@@ -741,9 +1278,10 @@ public class MainActivity extends Activity {
     }
 
     @Override
-    protected void onActivityResult(int code, int result, Intent data) {
-        super.onActivityResult(code, result, data);
-        if (code == REQ_FILE && fileCallback != null) { fileCallback.onReceiveValue(WebChromeClient.FileChooserParams.parseResult(result, data)); fileCallback = null; }
+    protected void onActivityResult(int code, int result, Intent d) {
+        super.onActivityResult(code, result, d);
+        if (code == REQ_FILE && fileCallback != null) { fileCallback.onReceiveValue(WebChromeClient.FileChooserParams.parseResult(result, d)); fileCallback = null; }
+        if (code == REQ_UNLOCK) { Runnable r = afterUnlock; afterUnlock = null; if (result == RESULT_OK && r != null) r.run(); }
     }
 
     // ------------------------------------------------------------------ full-screen video
@@ -777,7 +1315,11 @@ public class MainActivity extends Activity {
     private boolean handleIntent(Intent i) {
         if (i == null) return false;
         String a = i.getAction();
-        if (Intent.ACTION_VIEW.equals(a) && i.getData() != null) { newTab(i.getDataString(), false, false); return true; }
+        if (Intent.ACTION_VIEW.equals(a) && i.getData() != null) {
+            String u = i.getDataString();
+            if (u != null && (u.startsWith("http://") || u.startsWith("https://"))) { newTab(u, false, false); return true; }
+            return false;
+        }
         String q = null;
         if (Intent.ACTION_WEB_SEARCH.equals(a)) q = i.getStringExtra("query");
         if (Intent.ACTION_SEND.equals(a)) q = i.getStringExtra(Intent.EXTRA_TEXT);
@@ -793,7 +1335,7 @@ public class MainActivity extends Activity {
     // ------------------------------------------------------------------ lifecycle
     private void saveTabs() {
         StringBuilder sb = new StringBuilder();
-        for (Tab t : tabs) if (!t.priv && t.url != null && t.url.startsWith("http")) sb.append(t.url).append('\n');
+        for (Tab x : tabs) if (!x.priv && x.url != null && x.url.startsWith("http")) sb.append(x.url).append('\n');
         prefs.edit().putString("tabs", sb.toString()).apply();
     }
 
@@ -801,17 +1343,18 @@ public class MainActivity extends Activity {
     public void onBackPressed() {
         if (fullView != null) { exitFull(); return; }
         if (findBar.getVisibility() == View.VISIBLE) { closeFind(); return; }
+        if (promptBar.getVisibility() == View.VISIBLE) { hidePrompt(); return; }
         if (address.hasFocus()) { address.clearFocus(); content.requestFocus(); return; }
         if (cur != null && cur.wv.canGoBack()) { cur.wv.goBack(); return; }
         if (cur != null && tabs.size() > 1) { closeTab(cur); return; }
         super.onBackPressed();
     }
 
-    @Override protected void onPause() { super.onPause(); saveTabs(); CookieManager.getInstance().flush(); if (cur != null) cur.wv.onPause(); }
-    @Override protected void onResume() { super.onResume(); if (cur != null) cur.wv.onResume(); }
-    @Override protected void onDestroy() { for (Tab t : tabs) t.wv.destroy(); super.onDestroy(); }
+    @Override protected void onPause() { super.onPause(); saveTabs(); CookieManager.getInstance().flush(); if (cur != null) cur.wv.onPause(); syncSoon(0); }
+    @Override protected void onResume() { super.onResume(); if (cur != null) cur.wv.onResume(); if (vault != null && vault.signedIn() && System.currentTimeMillis() - vault.last > 60_000) syncSoon(800); }
+    @Override protected void onDestroy() { ui.removeCallbacksAndMessages(null); for (Tab x : tabs) x.wv.destroy(); super.onDestroy(); }
 
     private void toast(String s) { Toast.makeText(this, s, Toast.LENGTH_SHORT).show(); }
-    private void copy(String s) { ((ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE)).setPrimaryClip(ClipData.newPlainText("link", s)); toast("Copied"); }
-    private void share(String s) { startActivity(Intent.createChooser(new Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, s), "Share")); }
+    private void copy(String s) { ((ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE)).setPrimaryClip(ClipData.newPlainText("NoamBrowser", s)); toast(t("Copied")); }
+    private void share(String s) { startActivity(Intent.createChooser(new Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, s), t("Share"))); }
 }
