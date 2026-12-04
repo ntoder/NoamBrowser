@@ -690,6 +690,55 @@ fetch('/player').then(r=>r.text()).then(t=>{window.r3=Object.keys(JSON.parse(t))
     })();
     return;
   }
+  if (process.env.NOAM_TEST_DEVTABS) {
+    // tabs across devices: this computer + a pretend phone that uses the Android vault format
+    const win = [...windows][0]; const ui = win.webContents; const js = (c) => ui.executeJavaScript(c);
+    const SRV = 'http://127.0.0.1:8787'; const crypto = require('crypto'), zlib = require('zlib');
+    const shot = async (n) => { await sleep(400); fs.writeFileSync(path.join(OUT, n + '.png'), (await win.webContents.capturePage()).toPNG()); };
+    const user = 'devtabs' + Date.now().toString(36).slice(-5), pass = 'phone and laptop 42';
+    const bits = crypto.pbkdf2Sync(pass, 'noambrowser-account-v1:' + user, 600000, 64, 'sha256');
+    const auth = bits.subarray(0, 32).toString('base64'), enc = bits.subarray(32);
+    const lock = (o) => { const iv = crypto.randomBytes(12); const c = crypto.createCipheriv('aes-256-gcm', enc, iv); const ct = Buffer.concat([c.update(zlib.gzipSync(Buffer.from(JSON.stringify(o)))), c.final()]); return 'NBA1.' + Buffer.concat([iv, c.getAuthTag(), ct]).toString('base64'); };
+    const unlock = (s) => { const b = Buffer.from(s.slice(5), 'base64'); const d = crypto.createDecipheriv('aes-256-gcm', enc, b.subarray(0, 12)); d.setAuthTag(b.subarray(12, 28)); return JSON.parse(zlib.gunzipSync(Buffer.concat([d.update(b.subarray(28)), d.final()]))); };
+    const api = async (m, p, body) => { const r = await fetch(SRV + p, { method: m, headers: { 'content-type': 'application/json', authorization: 'Basic ' + Buffer.from(user + ':' + auth).toString('base64') }, body: body ? JSON.stringify(body) : undefined }); return r.json(); };
+    const PHONE = 'd-android-0123456789ab';
+    (async () => {
+      await sleep(3500); win.show();
+      settings.set('account', { ...(settings.get('account') || {}), server: SRV });
+      await js(`newTab({ url: 'noam://account/' })`); await sleep(1500);
+      const page = webContents.fromId(await js('state.active.wcId'));
+      log('RESULT signup', await page.executeJavaScript(`noam.invoke('account:signup', { user: ${JSON.stringify(user)}, password: ${JSON.stringify(pass)} }).then((s) => s.user + ' ' + s.state + ' ' + (s.error || ''))`));
+      await js(`newTab({ url: 'https://example.com/laptop-tab' })`); await sleep(2500);
+      const desk = await page.executeJavaScript(`noam.invoke('account:sync').then((s) => s.deviceId)`);
+      log('RESULT desktop device', desk);
+      // the phone signs in and syncs: two open tabs, and one tab sent to this computer
+      const v1 = await api('GET', '/v1/vaults'); log('RESULT phone sees vaults', v1.vaults.length);
+      const phoneVault = { device: { id: PHONE, name: 'Android · Lenovo TB-X6C6F', platform: 'android' }, written: Date.now(), settingsUpdated: 0, settings: {}, bookmarks: [{ id: 'pb1', url: 'https://phone.example/', title: 'From phone', folder: 'Mobile bookmarks', added: Date.now() }], bookmarkTombstones: [],
+        openTabs: { t: Date.now(), tabs: [{ url: 'https://news.example/phone-1', title: 'Phone news' }, { url: 'https://recipes.example/2', title: 'Phone recipe' }] },
+        sentTabs: [{ id: 'abc123def4567890', to: desk, url: 'https://example.org/sent-from-phone', title: 'Sent from phone', t: Date.now() }] };
+      log('RESULT phone put', JSON.stringify((await api('PUT', '/v1/vaults/' + PHONE, { name: 'Android · Lenovo TB-X6C6F', blob: lock(phoneVault) })).devices.length));
+      const n0 = await js('state.tabs.length');
+      await page.executeJavaScript(`noam.invoke('account:sync')`); await sleep(2500);
+      log('RESULT opened sent tab', (await js('state.tabs.length')) - n0, await js(`state.tabs.some((t) => t.url.includes('sent-from-phone'))`));
+      log('RESULT phone bookmark arrived', await js(`state.bookmarks.some((b) => b.url === 'https://phone.example/' && b.folder === 'Mobile bookmarks')`));
+      const rt = await js(`nb.invoke('account:remote-tabs').then((r) => JSON.stringify({ devices: r.devices.map((d) => [d.name, d.platform, d.tabs.map((t) => t.title)]), targets: r.targets.map((t) => t.name) }))`);
+      log('RESULT remote tabs', rt);
+      await js(`hooks.shortcut('remotetabs', {})`); await sleep(800); await shot('devtabs-menu'); win.webContents.sendInputEvent({ type: 'keyDown', keyCode: 'Escape' }); await sleep(300);
+      // send this computer's tab to the phone
+      log('RESULT send', await js(`nb.invoke('account:send-tab', { to: ${JSON.stringify(PHONE)}, url: 'https://example.com/laptop-tab', title: 'Laptop tab' }).then((r) => JSON.stringify(r))`));
+      await sleep(3000);
+      const v2 = await api('GET', '/v1/vaults'); const dv = v2.vaults.find((v) => v.device === desk); const d = unlock(dv.blob);
+      log('RESULT phone gets sent tab', JSON.stringify((d.sentTabs || []).filter((x) => x.to === PHONE).map((x) => x.url)));
+      log('RESULT phone sees laptop tabs', JSON.stringify((d.openTabs && d.openTabs.tabs || []).map((x) => x.url)));
+      // a second sync must not open the phone's tab again
+      const n1 = await js('state.tabs.length'); await page.executeJavaScript(`noam.invoke('account:sync')`); await sleep(2000);
+      log('RESULT no duplicate open', (await js('state.tabs.length')) === n1);
+      // Claude in the sidebar
+      log('RESULT sidebar', await js(`JSON.stringify((state.settings.sidePanel.panels || []).map((p) => p.name))`));
+      log('DONE'); setTimeout(() => app.quit(), 800);
+    })().catch((e) => { log('FAIL', e.stack); app.quit(); });
+    return;
+  }
   if (process.env.NOAM_TEST_ACCOUNT) {
     const ROLE = process.env.NOAM_TEST_ACCOUNT, SH = process.env.NOAM_TEST_SHARE || '/tmp/noam-acct-share';
     fs.mkdirSync(SH, { recursive: true });

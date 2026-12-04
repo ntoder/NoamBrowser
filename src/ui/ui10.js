@@ -53,7 +53,7 @@
   const _cmds = commands;
   commands = function () {
     return [..._cmds(),
-      CMD('remotetabs', 'Tabs on your other devices 📲', '', () => hooks.shortcut('remotetabs'), 'globe'),
+      CMD('remotetabs', 'Tabs on your other devices 📲', '', () => hooks.shortcut('remotetabs', {}), 'globe'),
       ...targets.map((d) => CMD('sendto-' + d.device, `Send this tab to ${d.name} 📲`, '', () => hooks.tabMenuAction(state.active, 'sendto:' + d.device), 'globe')),
     ];
   };

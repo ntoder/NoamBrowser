@@ -8,10 +8,11 @@ tap() { adb shell input tap $(( W * $1 / 1000 )) $(( H * $2 / 1000 )); sleep "${
 shot() { adb exec-out screencap -p > /tmp/s.png; echo "SHOT $1 $(base64 -w0 /tmp/s.png)"; }
 alive() { adb shell pidof com.noamtoder.browser >/dev/null && echo "ALIVE $1" || echo "NOT RUNNING after $1"; }
 adb shell am start -W -n com.noamtoder.browser/.MainActivity; sleep 10; alive start; shot start
-adb shell input keyevent 4; sleep 1
 tap 500 80; adb shell input text "example.com"; adb shell input keyevent 66; sleep 8; alive page; shot page
 tap 800 80 3; alive tabgrid; shot tabgrid; adb shell input keyevent 4; sleep 1
 tap 930 80 2; alive menu; shot menu; adb shell input keyevent 4; sleep 1
-adb shell am start -a android.intent.action.VIEW -d "https://en.wikipedia.org/wiki/Android_(operating_system)" com.noamtoder.browser; sleep 9; alive link; shot link
+# settings dialog: open the menu, go to the end, tap Settings
+tap 930 80 2; adb shell input keyevent 123; sleep 1; shot menu-end; adb shell input keyevent 4; sleep 1
+adb shell am start -a android.intent.action.VIEW -d "https://en.wikipedia.org/wiki/Web_browser" com.noamtoder.browser; sleep 9; alive link; shot link
 echo "=== crash log ==="; adb logcat -d -b crash | tail -60
 exit 0
