@@ -468,6 +468,17 @@ public class MainActivity extends Activity {
         } catch (Throwable e) { if (then != null) then.run(); }
     }
 
+    private void recoverTab(Tab tb) {
+        if (!tabs.contains(tb)) return;
+        WebView old = tb.wv;
+        if (old.getParent() != null) ((ViewGroup) old.getParent()).removeView(old);
+        try { old.destroy(); } catch (Throwable ignored) { }
+        tb.wv = makeWebView(tb);
+        String url = tb.url;
+        if (isStart(tb)) openStart(tb); else tb.wv.loadUrl(url);
+        if (tb == cur) { cur = null; show(tb); toast(t("This page stopped working, so NoamBrowser reloaded it.")); }
+    }
+
     private void closeTab(Tab tb) {
         int i = tabs.indexOf(tb);
         tabs.remove(tb);
@@ -596,6 +607,11 @@ public class MainActivity extends Activity {
                         try { String fb = Intent.parseUri(u.toString(), Intent.URI_INTENT_SCHEME).getStringExtra("browser_fallback_url"); if (fb != null && fb.startsWith("http")) view.loadUrl(fb); } catch (Exception ignored) { }
                     }
                 }
+                return true;
+            }
+            // if a page's renderer crashes (bad page, out of memory, graphics driver), only that tab reloads; the app keeps running
+            @Override public boolean onRenderProcessGone(WebView view, android.webkit.RenderProcessGoneDetail detail) {
+                ui.post(() -> recoverTab(tb));
                 return true;
             }
             @Override public void onPageStarted(WebView view, String url, Bitmap favicon) {

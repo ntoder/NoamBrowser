@@ -177,6 +177,7 @@ public final class T {
         he("Mark as read", "סימון כנקרא");
         he("Mark as unread", "סימון כלא נקרא");
         he("QR code", "קוד QR");
+        he("This page stopped working, so NoamBrowser reloaded it.", "הדף הפסיק לעבוד, אז NoamBrowser טען אותו מחדש.");
         he("Close tabs I haven’t used for a week", "סגירת כרטיסיות שלא השתמשתי בהן שבוע");
         he("Closed {0} tabs you hadn’t used for a week", "נסגרו {0} כרטיסיות שלא השתמשת בהן שבוע");
         he("Open {0} in the app?", "לפתוח את {0} באפליקציה?");
