@@ -111,6 +111,7 @@ public class MainActivity extends Activity {
 
     // ------------------------------------------------------------------ state
     static class Tab {
+        long used = System.currentTimeMillis();
         WebView wv; boolean priv; String title = ""; String url = ""; int blocked = 0; boolean desktop = false;
         Bitmap thumb, icon; boolean loginOffered = false; String lastCaptured = ""; volatile String host = "";
     }
@@ -129,7 +130,7 @@ public class MainActivity extends Activity {
 
     private EditText address;
     private TextView tabsBtn, shieldChip;
-    private ImageView backBtn, fwdBtn, lockIcon;
+    private ImageView backBtn, fwdBtn, lockIcon, micBtn;
     private ProgressBar progress;
     private SwipeRefreshLayout swipe;
     private FrameLayout content;
@@ -146,7 +147,7 @@ public class MainActivity extends Activity {
     private String pendingGeoOrigin;
     private Runnable afterUnlock;
 
-    private static final int REQ_FILE = 1, REQ_MEDIA = 2, REQ_GEO = 3, REQ_STORAGE = 4, REQ_UNLOCK = 5;
+    private static final int REQ_FILE = 1, REQ_MEDIA = 2, REQ_GEO = 3, REQ_STORAGE = 4, REQ_UNLOCK = 5, REQ_VOICE = 6;
     private static final String START = "about:blank#noam-start";
     private static final String ACCENT = "#6B4EFF";
     private static final String PRIVATE_PROFILE = "noam-private";
@@ -190,7 +191,15 @@ public class MainActivity extends Activity {
         CookieManager.getInstance().setAcceptCookie(true);
 
         String[] restore = prefs.getBoolean("restore", true) ? prefs.getString("tabs", "").split("\n") : new String[0];
-        for (String u : restore) if (u.startsWith("http")) newTab(u, false, false);
+        long weekAgo = System.currentTimeMillis() - 7L * 86400000; int closedOld = 0;
+        for (String line : restore) {
+            String[] parts = line.split("\t"); String u = parts[0];
+            long used = parts.length > 1 ? parseLong(parts[1]) : System.currentTimeMillis();
+            if (!u.startsWith("http")) continue;
+            if (prefs.getBoolean("closeOld", false) && used < weekAgo) { closedOld++; continue; }
+            newTab(u, false, false).used = used;
+        }
+        if (closedOld > 0) { final int n = closedOld; ui.postDelayed(() -> toast(f("Closed {0} tabs you hadn’t used for a week", n)), 1500); }
         if (!handleIntent(getIntent()) && tabs.isEmpty()) newTab(null, false, false);
         else if (cur == null && !tabs.isEmpty()) show(tabs.get(tabs.size() - 1));
 
@@ -262,7 +271,7 @@ public class MainActivity extends Activity {
             if (id == EditorInfo.IME_ACTION_GO || (ev != null && ev.getKeyCode() == KeyEvent.KEYCODE_ENTER)) { go(address.getText().toString()); return true; }
             return false;
         });
-        address.setOnFocusChangeListener((v, has) -> { shieldChip.setVisibility(has ? View.GONE : View.VISIBLE); if (!has) { showUrl(); if (suggest != null) suggest.dismiss(); } });
+        address.setOnFocusChangeListener((v, has) -> { micBtn.setVisibility(has ? View.VISIBLE : View.GONE); if (has) shieldChip.setVisibility(View.GONE); if (!has) { showUrl(); updateChrome(); if (suggest != null) suggest.dismiss(); } });
         address.addTextChangedListener(new TextWatcher() {
             public void beforeTextChanged(CharSequence s, int a, int b, int c) { }
             public void onTextChanged(CharSequence s, int a, int b, int c) { }
@@ -270,6 +279,9 @@ public class MainActivity extends Activity {
         });
         pillBox.addView(address, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
 
+        micBtn = icon(R.drawable.ic_mic, 22); micBtn.setVisibility(View.GONE);
+        micBtn.setOnClickListener(v -> voiceSearch());
+        pillBox.addView(micBtn, new LinearLayout.LayoutParams(dp(40), dp(44)));
         shieldChip = new TextView(this);
         shieldChip.setTextSize(12); shieldChip.setTypeface(Typeface.DEFAULT_BOLD); shieldChip.setGravity(Gravity.CENTER);
         shieldChip.setTextColor(Color.parseColor("#1F9D55"));
@@ -344,13 +356,14 @@ public class MainActivity extends Activity {
         box.setStroke(dp(2), fg); box.setCornerRadius(dp(7));
         tabsBtn.setBackground(box);
         tabsBtn.setOnClickListener(v -> showTabs());
-        tabsBtn.setOnLongClickListener(v -> { newTab(null, false, true); return true; });
+        tabsBtn.setOnLongClickListener(v -> { tabsMenu(); return true; });
         ImageView more = icon(R.drawable.ic_more, 24); more.setOnClickListener(v -> showSheet());
         LinearLayout.LayoutParams cell = new LinearLayout.LayoutParams(0, dp(52), 1);
         bottom.addView(backBtn, cell); bottom.addView(fwdBtn, new LinearLayout.LayoutParams(0, dp(52), 1)); bottom.addView(home, new LinearLayout.LayoutParams(0, dp(52), 1));
         FrameLayout tabsCell = new FrameLayout(this);
         tabsCell.addView(tabsBtn, new FrameLayout.LayoutParams(dp(26), dp(26), Gravity.CENTER));
         tabsCell.setOnClickListener(v -> showTabs());
+        tabsCell.setOnLongClickListener(v -> { tabsMenu(); return true; });
         bottom.addView(tabsCell, new LinearLayout.LayoutParams(0, dp(52), 1));
         bottom.addView(more, new LinearLayout.LayoutParams(0, dp(52), 1));
         View line = new View(this); line.setBackgroundColor(darkUi ? Color.parseColor("#2A2547") : Color.parseColor("#ECE9F6"));
@@ -430,7 +443,7 @@ public class MainActivity extends Activity {
 
     private void show(Tab tb) {
         if (cur != null && cur != tb) { cur.thumb = snapshot(cur.wv); cur.wv.onPause(); }
-        cur = tb;
+        cur = tb; tb.used = System.currentTimeMillis();
         content.removeAllViews();
         if (tb.wv.getParent() != null) ((ViewGroup) tb.wv.getParent()).removeView(tb.wv);
         content.addView(tb.wv, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
@@ -929,12 +942,15 @@ public class MainActivity extends Activity {
         tiles.add(new Object[]{"🕘", t("History"), (Runnable) this::showHistory});
         tiles.add(new Object[]{"🔑", t("Passwords"), (Runnable) () -> unlockThen(this::showPasswords)});
         tiles.add(new Object[]{"⬇️", t("Downloads"), (Runnable) () -> startActivity(new Intent(DownloadManager.ACTION_VIEW_DOWNLOADS))});
+        tiles.add(new Object[]{"📚", t("Reading list"), (Runnable) this::showReading});
         if (web) {
             tiles.add(new Object[]{"📖", t("Reader view"), (Runnable) this::reader});
             tiles.add(new Object[]{"🔍", t("Find in page"), (Runnable) () -> { findBar.setVisibility(View.VISIBLE); findText.requestFocus(); cur.wv.setFindListener((a, n, done) -> findCount.setText(n == 0 ? "0" : (a + 1) + "/" + n)); }});
             tiles.add(new Object[]{"🌐", t("Translate"), (Runnable) this::translate});
             tiles.add(new Object[]{"🖨️", t("Print / PDF"), (Runnable) this::print});
             tiles.add(new Object[]{"📱", t("Add to home screen"), (Runnable) this::addToHome});
+            tiles.add(new Object[]{"🔳", t("QR code"), (Runnable) this::showQr});
+            tiles.add(new Object[]{data.findReading(cur.url) != null ? "✅" : "📚", t(data.findReading(cur.url) != null ? "In reading list" : "Read later"), (Runnable) () -> { if (data.findReading(cur.url) == null) { data.addReading(cur.url, cur.title); toast("📚 " + t("Saved to your reading list")); syncSoon(3000); } else showReading(); }});
             if (vault.signedIn() && !cur.priv) tiles.add(new Object[]{"📲", t("Send to device"), (Runnable) this::sendToDevice});
         }
         if (vault.signedIn()) tiles.add(new Object[]{"💻", t("Other devices"), (Runnable) this::showRemoteTabs});
@@ -977,6 +993,51 @@ public class MainActivity extends Activity {
         if (l != null) c.setOnClickListener(l);
         return c;
     }
+    private void tabsMenu() {
+        String[] items = {t("New tab"), "🕶 " + t("New private tab"), t("Close this tab"), t("Close all tabs")};
+        new AlertDialog.Builder(this).setItems(items, (d, w) -> {
+            if (w == 0) newTab(null, false, true); else if (w == 1) newTab(null, true, true);
+            else if (w == 2 && cur != null) closeTab(cur); else if (w == 3) for (Tab x : new ArrayList<>(tabs)) closeTab(x);
+        }).show();
+    }
+
+    private void voiceSearch() {
+        Intent i = new Intent(android.speech.RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
+                .putExtra(android.speech.RecognizerIntent.EXTRA_LANGUAGE_MODEL, android.speech.RecognizerIntent.LANGUAGE_MODEL_WEB_SEARCH)
+                .putExtra(android.speech.RecognizerIntent.EXTRA_PROMPT, t("Say what you’re looking for"));
+        if (T.hebrew) i.putExtra(android.speech.RecognizerIntent.EXTRA_LANGUAGE, "he-IL");
+        try { startActivityForResult(i, REQ_VOICE); } catch (Exception e) { toast(t("Voice search isn’t available on this device.")); }
+    }
+
+    private void showReading() {
+        List<JSONObject> l = data.readingList();
+        if (l.isEmpty()) { toast(t("Your reading list is empty. Use “Read later” in the menu to save pages.")); return; }
+        List<String> labels = new ArrayList<>();
+        for (JSONObject r : l) labels.add((r.optBoolean("read") ? "✓  " : "📄  ") + r.optString("title"));
+        listDialog("📚 " + t("Reading list"), labels, pos -> { JSONObject r = l.get(pos); data.markRead(r, true); syncSoon(3000); openHere(r.optString("url")); },
+                pos -> { JSONObject r = l.get(pos);
+                    new AlertDialog.Builder(this).setTitle(r.optString("title")).setItems(new String[]{t(r.optBoolean("read") ? "Mark as unread" : "Mark as read"), t("Delete")}, (d, w) -> {
+                        if (w == 0) data.markRead(r, !r.optBoolean("read")); else data.removeReading(r);
+                        syncSoon(3000); showReading();
+                    }).show(); });
+    }
+
+    // a QR code of this page, so another phone can open it with its camera
+    private void showQr() {
+        String js;
+        try (java.io.InputStream in = getAssets().open("qrcode.js")) { js = new String(readFully(in), "UTF-8"); } catch (Exception e) { return; }
+        String url = cur.url;
+        WebView w = new WebView(this);
+        w.getSettings().setJavaScriptEnabled(true);
+        w.setBackgroundColor(Color.WHITE);
+        String html = "<!doctype html><meta name=viewport content='width=device-width,initial-scale=1'><body style='margin:0;display:grid;place-items:center;background:#fff;font:13px system-ui;color:#555'>"
+                + "<div id=q style='width:240px;height:240px'></div><p style='word-break:break-all;text-align:center;padding:0 16px;max-width:280px'>" + esc(url) + "</p>"
+                + "<script>" + js.replace("</script", "<\\/script") + "</script><script>var q=qrcode(0,'M');q.addData(" + JSONObject.quote(url) + ");q.make();document.getElementById('q').innerHTML=q.createSvgTag({cellSize:6,margin:2,scalable:true});</script>";
+        w.loadDataWithBaseURL("about:blank", html, "text/html", "utf-8", null);
+        new AlertDialog.Builder(this).setTitle("🔳 " + t("QR code")).setView(w).setPositiveButton(t("Close"), null).setNeutralButton(t("Share link"), (d, x) -> share(url)).show();
+    }
+    private static byte[] readFully(java.io.InputStream in) throws Exception { java.io.ByteArrayOutputStream o = new java.io.ByteArrayOutputStream(); byte[] b = new byte[16384]; int n; while ((n = in.read(b)) > 0) o.write(b, 0, n); return o.toByteArray(); }
+
     private void zoomText(int delta) {
         int z = Math.max(70, Math.min(200, prefs.getInt("textZoom", 100) + delta));
         prefs.edit().putInt("textZoom", z).apply();
@@ -1106,6 +1167,7 @@ public class MainActivity extends Activity {
                 (prefs.getBoolean("block3p", true) ? "✓ " : "✗ ") + t("Block third-party cookies"),
                 (prefs.getBoolean("savePasswords", true) ? "✓ " : "✗ ") + t("Offer to save passwords"),
                 (prefs.getBoolean("restore", true) ? "✓ " : "✗ ") + t("Reopen my tabs when I start"),
+                (prefs.getBoolean("closeOld", false) ? "✓ " : "✗ ") + t("Close tabs I haven’t used for a week"),
                 "🌙 " + t("Dark mode") + ": " + t(dark.equals("on") ? "On" : dark.equals("off") ? "Off" : "Follow the phone"),
                 "🔠 " + t("Text size") + ": " + prefs.getInt("textZoom", 100) + "%",
                 "🌐 " + t("Language") + ": " + (lang.equals("he") ? "עברית" : lang.equals("en") ? "English" : t("Follow the phone")),
@@ -1127,32 +1189,33 @@ public class MainActivity extends Activity {
                 case 3: flip("block3p"); for (Tab x : tabs) CookieManager.getInstance().setAcceptThirdPartyCookies(x.wv, !prefs.getBoolean("block3p", true)); showSettings(); break;
                 case 4: flip("savePasswords"); showSettings(); break;
                 case 5: flip("restore"); showSettings(); break;
-                case 6: {
+                case 6: prefs.edit().putBoolean("closeOld", !prefs.getBoolean("closeOld", false)).apply(); showSettings(); break;
+                case 7: {
                     String[] opts = {t("Follow the phone"), t("On"), t("Off")}; String[] keys = {"auto", "on", "off"};
                     int sel = dark.equals("on") ? 1 : dark.equals("off") ? 2 : 0;
                     new AlertDialog.Builder(this).setTitle(t("Dark mode")).setSingleChoiceItems(opts, sel, (dd, i) -> { prefs.edit().putString("dark", keys[i]).apply(); dd.dismiss(); saveTabs(); recreate(); }).show();
                     break;
                 }
-                case 7: {
+                case 8: {
                     String[] opts = {"85%", "100%", "115%", "130%", "150%"}; int[] vals = {85, 100, 115, 130, 150};
                     int sel = 1; for (int i = 0; i < vals.length; i++) if (vals[i] == prefs.getInt("textZoom", 100)) sel = i;
                     new AlertDialog.Builder(this).setTitle(t("Text size")).setSingleChoiceItems(opts, sel, (dd, i) -> { prefs.edit().putInt("textZoom", vals[i]).apply(); for (Tab x : tabs) x.wv.getSettings().setTextZoom(vals[i]); dd.dismiss(); }).show();
                     break;
                 }
-                case 8: {
+                case 9: {
                     String[] opts = {t("Follow the phone"), "English", "עברית"}; String[] keys = {"auto", "en", "he"};
                     int sel = lang.equals("en") ? 1 : lang.equals("he") ? 2 : 0;
                     new AlertDialog.Builder(this).setTitle(t("Language")).setSingleChoiceItems(opts, sel, (dd, i) -> { prefs.edit().putString("lang", keys[i]).apply(); dd.dismiss(); saveTabs(); recreate(); }).show();
                     break;
                 }
-                case 9: {
+                case 10: {
                     try { startActivity(new Intent(Settings.ACTION_MANAGE_DEFAULT_APPS_SETTINGS)); toast(t("Tap “Browser app” and pick NoamBrowser")); }
                     catch (Exception e) { startActivity(new Intent(Settings.ACTION_SETTINGS)); }
                     break;
                 }
-                case 10: clearData(); break;
-                case 11: checkUpdate(true); break;
-                case 12: {
+                case 11: clearData(); break;
+                case 12: checkUpdate(true); break;
+                case 13: {
                     new AlertDialog.Builder(this).setTitle("NoamBrowser " + version()).setMessage(t("A private browser by Noam. Ads and trackers are blocked, and nothing you do is sent to the developer.") + "\n\nnoamtoder.com")
                             .setPositiveButton(t("OK"), null).setNeutralButton(t("Check for updates"), (x, y) -> checkUpdate(true)).show();
                     break;
@@ -1161,6 +1224,7 @@ public class MainActivity extends Activity {
         }).show();
     }
 
+    private static long parseLong(String s) { try { return Long.parseLong(s.trim()); } catch (Exception e) { return System.currentTimeMillis(); } }
     private String version() { try { return getPackageManager().getPackageInfo(getPackageName(), 0).versionName; } catch (Exception e) { return ""; } }
 
     private void flip(String k) { prefs.edit().putBoolean(k, !prefs.getBoolean(k, true)).apply(); }
@@ -1538,6 +1602,10 @@ public class MainActivity extends Activity {
     protected void onActivityResult(int code, int result, Intent d) {
         super.onActivityResult(code, result, d);
         if (code == REQ_FILE && fileCallback != null) { fileCallback.onReceiveValue(WebChromeClient.FileChooserParams.parseResult(result, d)); fileCallback = null; }
+        if (code == REQ_VOICE && result == RESULT_OK && d != null) {
+            java.util.ArrayList<String> said = d.getStringArrayListExtra(android.speech.RecognizerIntent.EXTRA_RESULTS);
+            if (said != null && !said.isEmpty()) { address.setText(said.get(0)); go(said.get(0)); }
+        }
         if (code == REQ_UNLOCK) { Runnable r = afterUnlock; afterUnlock = null; if (result == RESULT_OK && r != null) r.run(); }
     }
 
@@ -1593,7 +1661,7 @@ public class MainActivity extends Activity {
     private void saveTabs() {
         StringBuilder sb = new StringBuilder(); JSONArray open = new JSONArray();
         for (Tab x : tabs) if (!x.priv && x.url != null && x.url.startsWith("http")) {
-            sb.append(x.url).append('\n');
+            sb.append(x.url).append('\t').append(x.used).append('\n');
             try { open.put(new JSONObject().put("url", x.url).put("title", TextUtils.isEmpty(x.title) ? x.url : x.title)); } catch (Exception ignored) { }
         }
         prefs.edit().putString("tabs", sb.toString()).apply();

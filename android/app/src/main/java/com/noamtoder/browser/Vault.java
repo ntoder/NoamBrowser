@@ -149,6 +149,7 @@ public class Vault {
         if (syncPasswords()) s.put("passwords", data.passwords);
         if (syncHistory()) s.put("history", data.historyForSync());
         s.put("openTabs", new JSONObject().put("t", Data.now()).put("tabs", openTabs));
+        s.put("extras", new JSONObject().put("readingList", data.reading).put("tombstones", data.readingDead)); // only the reading list; the computer keeps notes and to-dos
         s.put("sentTabs", sentTabs());
         return s;
     }
@@ -204,6 +205,7 @@ public class Vault {
                     if (syncHistory() && data.mergeHistory(r.optJSONArray("history")) && got.indexOf("history") < 0) got.append("history,");
                     if (syncPasswords() && data.mergePasswords(r.optJSONArray("passwords")) && got.indexOf("passwords") < 0) got.append("passwords,");
                     takeTabs(v, r, remote);
+                    if (data.mergeReading(r.optJSONObject("extras")) && got.indexOf("reading") < 0) got.append("reading,");
                 } catch (Exception ignored) { } // a vault from an older or broken copy: skip it
             }
             JSONObject out = api("PUT", "/v1/vaults/" + me, new JSONObject().put("name", deviceName()).put("blob", lock(snapshot())), true);

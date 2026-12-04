@@ -32,5 +32,8 @@ jobs:
           api-level: ${{ inputs.api }}
           arch: x86_64
           target: google_apis
-          emulator-options: -no-window -gpu guest -noaudio -no-boot-anim -no-snapshot
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot -memory 4096
+          ram-size: 4096M
+          disk-size: 4G
+          disable-animations: true
           script: bash android/test-on-emulator.sh 2>&1 | tee /tmp/emu-out.txt; echo END-OF-TEST

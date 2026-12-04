@@ -34,12 +34,15 @@ public class Data {
     private final File dir;
     public JSONArray bookmarks = new JSONArray(), tombstones = new JSONArray(), history = new JSONArray(), passwords = new JSONArray(), never = new JSONArray();
     public JSONObject layout = null; // the desktop bookmarks bar / folder order, passed on untouched
+    public JSONArray reading = new JSONArray(), readingDead = new JSONArray(); // reading list ("read later"), synced with the desktop's
 
     public Data(Context c) {
         dir = c.getFilesDir();
         bookmarks = readArr("bookmarks.json");
         tombstones = readArr("tombstones.json");
         history = readArr("history.json");
+        reading = readArr("reading.json");
+        readingDead = readArr("readingdead.json");
         try { layout = new JSONObject(read("layout.json")); } catch (Exception e) { layout = null; }
         try { JSONObject p = new JSONObject(decrypt(read("passwords.enc"))); passwords = p.optJSONArray("items"); never = p.optJSONArray("never"); } catch (Exception e) { }
         if (passwords == null) passwords = new JSONArray();
@@ -61,6 +64,50 @@ public class Data {
     }
     public void saveBookmarks() { write("bookmarks.json", bookmarks.toString()); write("tombstones.json", tombstones.toString()); if (layout != null) write("layout.json", layout.toString()); }
     public void saveHistory() { write("history.json", history.toString()); }
+    public void saveReading() { write("reading.json", reading.toString()); write("readingdead.json", readingDead.toString()); }
+
+    // ------------------------------------------------------------------ reading list (same shape as the desktop app)
+    public JSONObject findReading(String url) { for (int i = 0; i < reading.length(); i++) { JSONObject r = reading.optJSONObject(i); if (r != null && url.equals(r.optString("url")) && !r.optBoolean("deleted")) return r; } return null; }
+    public void addReading(String url, String title) {
+        try {
+            JSONObject r = findReading(url); long t = now();
+            if (r != null) r.put("read", false).put("updated", t);
+            else reading.put(new JSONObject().put("id", uid()).put("url", url).put("title", title == null || title.isEmpty() ? url : title).put("favicon", "").put("added", t).put("updated", t).put("read", false));
+        } catch (Exception ignored) { }
+        saveReading();
+    }
+    public void markRead(JSONObject r, boolean read) { try { r.put("read", read).put("updated", now()); } catch (Exception ignored) { } saveReading(); }
+    public void removeReading(JSONObject r) {
+        JSONArray out = new JSONArray(); for (int i = 0; i < reading.length(); i++) if (reading.optJSONObject(i) != r) out.put(reading.optJSONObject(i));
+        reading = out;
+        try { readingDead.put(new JSONObject().put("kind", "reading").put("id", r.optString("id")).put("t", now())); } catch (Exception ignored) { }
+        saveReading();
+    }
+    public List<JSONObject> readingList() {
+        List<JSONObject> l = new ArrayList<>(); for (int i = 0; i < reading.length(); i++) { JSONObject r = reading.optJSONObject(i); if (r != null && !r.optBoolean("deleted")) l.add(r); }
+        l.sort((a, b) -> a.optBoolean("read") != b.optBoolean("read") ? (a.optBoolean("read") ? 1 : -1) : Long.compare(b.optLong("added"), a.optLong("added")));
+        return l;
+    }
+    /** the desktop's extras.readingList + reading tombstones: newest edit wins, a deletion wins if newer */
+    public boolean mergeReading(JSONObject extras) {
+        if (extras == null) return false;
+        boolean any = false;
+        Map<String, Long> dead = new HashMap<>();
+        for (int i = 0; i < readingDead.length(); i++) { JSONObject t = readingDead.optJSONObject(i); dead.put(t.optString("id"), t.optLong("t")); }
+        JSONArray rt = extras.optJSONArray("tombstones");
+        if (rt != null) for (int i = 0; i < rt.length(); i++) { JSONObject t = rt.optJSONObject(i); if (t == null || !"reading".equals(t.optString("kind"))) continue; Long l = dead.get(t.optString("id")); if (l == null || l < t.optLong("t")) { dead.put(t.optString("id"), t.optLong("t")); any = true; } }
+        Map<String, JSONObject> mine = new java.util.LinkedHashMap<>();
+        for (int i = 0; i < reading.length(); i++) { JSONObject r = reading.optJSONObject(i); mine.put(r.optString("id"), r); }
+        JSONArray rl = extras.optJSONArray("readingList");
+        if (rl != null) for (int i = 0; i < rl.length(); i++) { JSONObject r = rl.optJSONObject(i); if (r == null || !r.has("id")) continue; JSONObject l = mine.get(r.optString("id")); if (l == null || r.optLong("updated") > l.optLong("updated")) { mine.put(r.optString("id"), r); any = true; } }
+        JSONArray out = new JSONArray();
+        for (JSONObject r : mine.values()) { Long d = dead.get(r.optString("id")); long w = r.optLong("updated") != 0 ? r.optLong("updated") : r.optLong("added"); if (d != null && d >= w) { any = true; continue; } out.put(r); }
+        if (!any) return false;
+        reading = out;
+        readingDead = new JSONArray(); try { for (Map.Entry<String, Long> e : dead.entrySet()) readingDead.put(new JSONObject().put("kind", "reading").put("id", e.getKey()).put("t", e.getValue())); } catch (Exception ignored) { }
+        saveReading();
+        return true;
+    }
     public void savePasswords() {
         try { write("passwords.enc", encrypt(new JSONObject().put("items", passwords).put("never", never).toString())); } catch (Exception ignored) { }
     }
