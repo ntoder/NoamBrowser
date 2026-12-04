@@ -426,9 +426,13 @@ public class MainActivity extends Activity {
         if (cur != null) cur.thumb = snapshot(cur.wv);
         Dialog d = new Dialog(this, darkUi ? android.R.style.Theme_Material_NoActionBar : android.R.style.Theme_Material_Light_NoActionBar);
         LinearLayout box = new LinearLayout(this); box.setOrientation(LinearLayout.VERTICAL); box.setBackgroundColor(bg());
-        box.setFitsSystemWindows(true);
+        box.setOnApplyWindowInsetsListener((v, ins) -> {
+            if (Build.VERSION.SDK_INT >= 30) { android.graphics.Insets b = ins.getInsets(WindowInsets.Type.systemBars()); v.setPadding(b.left, b.top, b.right, b.bottom); }
+            else v.setPadding(0, ins.getSystemWindowInsetTop(), 0, ins.getSystemWindowInsetBottom());
+            return ins;
+        });
         LinearLayout head = new LinearLayout(this); head.setGravity(Gravity.CENTER_VERTICAL); head.setPadding(dp(16), dp(10), dp(8), dp(6));
-        TextView title = new TextView(this); title.setText(f("{0} tabs", tabs.size())); title.setTextSize(20); title.setTypeface(Typeface.DEFAULT_BOLD); title.setTextColor(fg());
+        TextView title = new TextView(this); title.setText(tabsLabel()); title.setTextSize(20); title.setTypeface(Typeface.DEFAULT_BOLD); title.setTextColor(fg());
         head.addView(title, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
         head.addView(pillBtn("+ " + t("New tab"), v -> { d.dismiss(); newTab(null, false, true); }));
         head.addView(pillBtn("🕶", v -> { d.dismiss(); newTab(null, true, true); }));
@@ -452,7 +456,7 @@ public class MainActivity extends Activity {
                 TextView name = new TextView(MainActivity.this); name.setSingleLine(true); name.setEllipsize(TextUtils.TruncateAt.END); name.setTextSize(12); name.setTextColor(fg());
                 name.setText((x.priv ? "🕶 " : "") + tabTitle(x)); name.setPadding(dp(4), 0, 0, 0);
                 top.addView(name, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
-                TextView close = smallBtn("✕", v -> { closeTab(x); notifyDataSetChanged(); title.setText(f("{0} tabs", tabs.size())); });
+                TextView close = smallBtn("✕", v -> { closeTab(x); notifyDataSetChanged(); title.setText(tabsLabel()); });
                 close.setTextSize(14); top.addView(close);
                 card.addView(top);
                 ImageView img = new ImageView(MainActivity.this); img.setScaleType(ImageView.ScaleType.CENTER_CROP); img.setBackgroundColor(bg());
@@ -466,6 +470,7 @@ public class MainActivity extends Activity {
         d.setContentView(box);
         d.show();
     }
+    private String tabsLabel() { return tabs.size() == 1 ? t("1 tab") : f("{0} tabs", tabs.size()); }
     private String tabTitle(Tab x) { if (isStart(x)) return t(x.priv ? "Private tab" : "New tab"); return TextUtils.isEmpty(x.title) ? x.url : x.title; }
     private boolean isStart(Tab x) { return x.url == null || x.url.isEmpty() || x.url.startsWith(START) || x.url.equals("about:blank"); }
 

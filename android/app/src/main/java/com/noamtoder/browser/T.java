@@ -149,6 +149,7 @@ public final class T {
         he("Pull down to reload", "משיכה למטה לרענון");
         he("Long-press a tab to close it", "לחיצה ארוכה על כרטיסייה סוגרת אותה");
         he("{0} tabs", "{0} כרטיסיות");
+        he("1 tab", "כרטיסייה אחת");
         he("Open {0} in the app?", "לפתוח את {0} באפליקציה?");
         he("Tab from {0}: {1}", "כרטיסייה מ{0}: {1}");
         he("{0} tabs from your other devices", "{0} כרטיסיות מהמכשירים האחרים שלך");
