@@ -5,7 +5,7 @@ adb install -r "$APK" || exit 1
 adb logcat -c
 read W H < <(adb shell wm size | grep -o '[0-9]*x[0-9]*' | tail -1 | tr x ' ')
 tap() { adb shell input tap $(( W * $1 / 1000 )) $(( H * $2 / 1000 )); sleep "${3:-2}"; }
-shot() { adb exec-out screencap -p > /tmp/s.png; echo "SHOT $1 $(base64 -w0 /tmp/s.png)"; }
+shot() { adb exec-out screencap -p > /tmp/s.png; convert /tmp/s.png -resize 35% -quality 70 /tmp/s.jpg 2>/dev/null || cp /tmp/s.png /tmp/s.jpg; echo "SHOT $1 $(base64 -w0 /tmp/s.jpg)"; }
 alive() { adb shell pidof com.noamtoder.browser >/dev/null && echo "ALIVE $1" || echo "NOT RUNNING after $1"; }
 adb shell am start -W -n com.noamtoder.browser/.MainActivity; sleep 10; alive start; shot start
 tap 500 80; adb shell input text "example.com"; adb shell input keyevent 66; sleep 8; alive page; shot page
