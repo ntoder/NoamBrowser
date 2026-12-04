@@ -442,7 +442,7 @@ public class MainActivity extends Activity {
     }
 
     private void show(Tab tb) {
-        if (cur != null && cur != tb) { cur.thumb = snapshot(cur.wv); cur.wv.onPause(); }
+        if (cur != null && cur != tb) { capture(cur, null); cur.wv.onPause(); }
         cur = tb; tb.used = System.currentTimeMillis();
         content.removeAllViews();
         if (tb.wv.getParent() != null) ((ViewGroup) tb.wv.getParent()).removeView(tb.wv);
@@ -456,17 +456,16 @@ public class MainActivity extends Activity {
         updateChrome();
     }
 
-    private Bitmap snapshot(WebView wv) {
+    // a small picture of the tab for the tab grid, copied from the screen (safe on every graphics chip)
+    private void capture(Tab tb, Runnable then) {
         try {
-            int w = wv.getWidth(), h = wv.getHeight();
-            if (w <= 0 || h <= 0) return null;
-            Bitmap b = Bitmap.createBitmap(w / 3, Math.min(h, w * 4 / 3) / 3, Bitmap.Config.RGB_565);
-            Canvas c = new Canvas(b);
-            c.scale(1 / 3f, 1 / 3f);
-            c.translate(-wv.getScrollX(), -wv.getScrollY());
-            wv.draw(c);
-            return b;
-        } catch (Throwable e) { return null; }
+            if (Build.VERSION.SDK_INT < 26 || tb.wv.getWidth() <= 0 || tb.wv.getParent() == null || !tb.wv.isAttachedToWindow()) { if (then != null) then.run(); return; }
+            int[] loc = new int[2]; tb.wv.getLocationInWindow(loc);
+            int w = tb.wv.getWidth(), h = Math.min(tb.wv.getHeight(), w * 4 / 3);
+            android.graphics.Rect r = new android.graphics.Rect(loc[0], loc[1], loc[0] + w, loc[1] + h);
+            Bitmap b = Bitmap.createBitmap(Math.max(1, w / 3), Math.max(1, h / 3), Bitmap.Config.ARGB_8888);
+            android.view.PixelCopy.request(getWindow(), r, b, res -> { if (res == android.view.PixelCopy.SUCCESS) tb.thumb = b; if (then != null) then.run(); }, ui);
+        } catch (Throwable e) { if (then != null) then.run(); }
     }
 
     private void closeTab(Tab tb) {
@@ -487,7 +486,11 @@ public class MainActivity extends Activity {
 
     // the tab grid: a picture of every tab, tap to switch, ✕ to close
     private void showTabs() {
-        if (cur != null) cur.thumb = snapshot(cur.wv);
+        if (cur != null && !showingTabs) { showingTabs = true; capture(cur, () -> { showingTabs = false; showTabsNow(); }); return; }
+        showTabsNow();
+    }
+    private boolean showingTabs = false;
+    private void showTabsNow() {
         Dialog d = new Dialog(this, darkUi ? android.R.style.Theme_DeviceDefault_NoActionBar : android.R.style.Theme_DeviceDefault_Light_NoActionBar);
         LinearLayout box = new LinearLayout(this); box.setOrientation(LinearLayout.VERTICAL); box.setBackgroundColor(bg());
         box.setOnApplyWindowInsetsListener((v, ins) -> {
