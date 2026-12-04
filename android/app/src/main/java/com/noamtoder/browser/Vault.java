@@ -38,6 +38,10 @@ public class Vault {
     public String user, auth; private byte[] enc;
     public long last; public String error = "";
     public JSONArray devices = new JSONArray();
+    // tabs across devices
+    public volatile JSONArray openTabs = new JSONArray();     // set by the browser: the tabs open on this phone
+    public JSONArray remoteTabs = new JSONArray();            // [{device, name, platform, t, tabs:[{url,title}]}]
+    public final java.util.List<JSONObject> incoming = new java.util.ArrayList<>(); // tabs other devices sent to this phone
 
     public Vault(SharedPreferences prefs, Data data) {
         this.prefs = prefs; this.data = data;
@@ -144,7 +148,43 @@ public class Vault {
         if (data.layout != null) s.put("bookmarkLayout", data.layout);
         if (syncPasswords()) s.put("passwords", data.passwords);
         if (syncHistory()) s.put("history", data.historyForSync());
+        s.put("openTabs", new JSONObject().put("t", Data.now()).put("tabs", openTabs));
+        s.put("sentTabs", sentTabs());
         return s;
+    }
+
+    // ------------------------------------------------------------------ tabs across devices
+    private static boolean isTab(JSONObject x) { return x != null && x.optString("url").matches("(?i)^https?://.*") && x.optString("url").length() < 4000; }
+    private void takeTabs(JSONObject v, JSONObject r, JSONArray remote) throws Exception {
+        JSONObject ot = r.optJSONObject("openTabs"); JSONObject dev = r.optJSONObject("device");
+        if (ot != null && ot.optJSONArray("tabs") != null) {
+            JSONArray tabs = new JSONArray(), src = ot.optJSONArray("tabs");
+            for (int i = 0; i < src.length() && tabs.length() < 60; i++) { JSONObject x = src.optJSONObject(i); if (isTab(x)) tabs.put(new JSONObject().put("url", x.optString("url")).put("title", x.optString("title", x.optString("url")))); }
+            if (tabs.length() > 0) remote.put(new JSONObject().put("device", v.optString("device")).put("name", v.optString("name", dev == null ? "Device" : dev.optString("name"))).put("platform", dev == null ? "" : dev.optString("platform")).put("t", ot.optLong("t")).put("tabs", tabs));
+        }
+        JSONArray sent = r.optJSONArray("sentTabs"); if (sent == null) return;
+        java.util.HashSet<String> got = new java.util.HashSet<>(java.util.Arrays.asList(prefs.getString("receivedTabs", "").split(",")));
+        boolean any = false;
+        for (int i = 0; i < sent.length(); i++) {
+            JSONObject x = sent.optJSONObject(i);
+            if (x == null || !deviceId().equals(x.optString("to")) || !isTab(x) || got.contains(x.optString("id")) || Data.now() - x.optLong("t") > 14L * 86400000) continue;
+            got.add(x.optString("id")); any = true;
+            synchronized (incoming) { incoming.add(new JSONObject(x.toString()).put("from", v.optString("name", "another device"))); }
+        }
+        if (any) { java.util.List<String> l = new java.util.ArrayList<>(got); prefs.edit().putString("receivedTabs", TextUtilsJoin(l.subList(Math.max(0, l.size() - 300), l.size()))).apply(); }
+    }
+    private static String TextUtilsJoin(java.util.List<String> l) { StringBuilder b = new StringBuilder(); for (String x : l) { if (x.isEmpty()) continue; if (b.length() > 0) b.append(','); b.append(x); } return b.toString(); }
+    private JSONArray sentTabs() {
+        JSONArray out = new JSONArray();
+        try { JSONArray all = new JSONArray(prefs.getString("sentTabs", "[]")); for (int i = 0; i < all.length(); i++) if (Data.now() - all.getJSONObject(i).optLong("t") < 14L * 86400000) out.put(all.getJSONObject(i)); } catch (Exception ignored) { }
+        return out;
+    }
+    public void sendTab(String to, String url, String title) throws Exception {
+        JSONArray l = sentTabs();
+        byte[] b = new byte[8]; new SecureRandom().nextBytes(b); StringBuilder id = new StringBuilder(); for (byte x : b) id.append(String.format("%02x", x));
+        l.put(new JSONObject().put("id", id.toString()).put("to", to).put("url", url).put("title", title == null ? url : title).put("t", Data.now()));
+        JSONArray out = new JSONArray(); for (int i = Math.max(0, l.length() - 50); i < l.length(); i++) out.put(l.get(i));
+        prefs.edit().putString("sentTabs", out.toString()).apply();
     }
 
     /** returns what changed: "bookmarks", "history", "passwords" (comma separated), or "" */
@@ -154,6 +194,7 @@ public class Vault {
         try {
             JSONArray vaults = api("GET", "/v1/vaults", null, true).optJSONArray("vaults");
             String me = deviceId();
+            JSONArray remote = new JSONArray();
             for (int i = 0; vaults != null && i < vaults.length(); i++) {
                 JSONObject v = vaults.getJSONObject(i);
                 if (me.equals(v.optString("device"))) continue;
@@ -162,10 +203,12 @@ public class Vault {
                     if (data.mergeBookmarks(r) && got.indexOf("bookmarks") < 0) got.append("bookmarks,");
                     if (syncHistory() && data.mergeHistory(r.optJSONArray("history")) && got.indexOf("history") < 0) got.append("history,");
                     if (syncPasswords() && data.mergePasswords(r.optJSONArray("passwords")) && got.indexOf("passwords") < 0) got.append("passwords,");
+                    takeTabs(v, r, remote);
                 } catch (Exception ignored) { } // a vault from an older or broken copy: skip it
             }
             JSONObject out = api("PUT", "/v1/vaults/" + me, new JSONObject().put("name", deviceName()).put("blob", lock(snapshot())), true);
             devices = out.optJSONArray("devices") == null ? new JSONArray() : out.optJSONArray("devices");
+            remoteTabs = remote;
             last = Data.now(); error = "";
             prefs.edit().putLong("syncLast", last).putString("devices", devices.toString()).apply();
         } catch (ApiError e) {

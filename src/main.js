@@ -103,6 +103,7 @@ const settings = new Store(userData, 'settings', {
     { id: 'reading', kind: 'reading', name: 'Reading list' },
     { id: 'ambient', kind: 'ambient', name: 'Music & sounds' },
     { id: 'whatsapp', kind: 'web', name: 'WhatsApp', url: 'https://web.whatsapp.com/' },
+    { id: 'claude', kind: 'web', name: 'Claude', url: 'https://claude.ai/' },
     { id: 'chatgpt', kind: 'web', name: 'ChatGPT', url: 'https://chatgpt.com/' },
     { id: 'calc', kind: 'calc', name: 'Calculator' },
   ] },
@@ -127,6 +128,16 @@ const settings = new Store(userData, 'settings', {
   updates: { auto: true },
   tabs: { layout: 'horizontal', sidebarWidth: 240, sidebarCollapsed: false, groups: [] },
 });
+// 3.4: Claude in the sidebar — added once, also for people who already changed their sidebar (put it before ChatGPT)
+if (!settings.get('claudePanel')) {
+  const sp = settings.get('sidePanel') || {}; const list = Array.isArray(sp.panels) ? [...sp.panels] : [];
+  if (list.length && !list.some((p) => p && p.kind === 'web' && /(^|\.)claude\.ai/.test((() => { try { return new URL(p.url).hostname; } catch { return ''; } })()))) {
+    const at = list.findIndex((p) => p && p.id === 'chatgpt');
+    list.splice(at < 0 ? list.length : at, 0, { id: 'claude', kind: 'web', name: 'Claude', url: 'https://claude.ai/' });
+    settings.set('sidePanel', { ...sp, panels: list });
+  }
+  settings.set('claudePanel', true);
+}
 // Speed mode / no-autoplay are engine switches, so they apply from the next start.
 { const pf = settings.get('perf') || {}; if (pf.noAutoplay || pf.speedMode) cl.appendSwitch('autoplay-policy', 'document-user-activation-required'); if (pf.speedMode) cl.appendSwitch('force-prefers-reduced-motion'); }
 
@@ -912,6 +923,7 @@ function appMenu(sender, wcId, x, y) {
     { label: 'Screen time', click: () => send('tab:open', { url: 'noam://screentime/' }) },
     { label: 'Speed & memory ⚡', click: () => send('tab:open', { url: 'noam://performance/' }) },
     { label: 'Account 👤', click: () => send('tab:open', { url: 'noam://account/' }) },
+    { label: 'Tabs on your other devices 📲', click: () => send('shortcut', { key: 'remotetabs' }) },
     { label: 'Extensions 🧩', click: () => send('tab:open', { url: 'noam://extensions/' }) },
     { label: 'Highlights 🖍️', click: () => send('tab:open', { url: 'noam://highlights/' }) },
     { label: 'Search tabs…', accelerator: 'CmdOrCtrl+Shift+A', click: () => send('shortcut', { key: 'tabsearch' }) },

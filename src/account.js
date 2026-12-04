@@ -10,7 +10,7 @@ const zlib = require('zlib');
 const fs = require('fs');
 const path = require('path');
 const os = require('os');
-const { safeStorage, net } = require('electron');
+const { safeStorage, net, BrowserWindow } = require('electron');
 const CONFIG = require('./account-config');
 
 const ITER = 600000;
@@ -61,8 +61,35 @@ module.exports = function setupAccount({ settings, history, userData, uiHandle, 
     s.passwords = cfg().passwords ? syncer.passwords.items : undefined;
     if (cfg().history) s.history = history.get('items').slice(0, 3000).map((h) => ({ url: h.url, title: h.title, t: h.t, visits: h.visits, favicon: h.favicon && h.favicon.length < 300 ? h.favicon : undefined }));
     if (cfg().chat && chatApi) s.chat = chatApi.snapshot();
+    // tabs across devices: what's open here (so your phone can see it) and tabs you sent to another device
+    s.openTabs = { t: Date.now(), tabs: (settings.get('session') || []).filter((t) => /^https?:/.test(t.url || '')).slice(0, 60).map((t) => ({ url: t.url, title: String(t.title || t.url).slice(0, 200) })) };
+    s.sentTabs = (cfg().sentTabs || []).filter((x) => Date.now() - x.t < 14 * 864e5).slice(-50);
     return s;
   }
+  // ---------------------------------------------------------------- tabs across devices
+  let remoteTabs = []; // [{ device, name, platform, t, tabs }]
+  const isTab = (x) => x && typeof x.url === 'string' && /^https?:\/\//i.test(x.url) && x.url.length < 4000;
+  function takeTabs(v, r) {
+    if (r.openTabs && Array.isArray(r.openTabs.tabs)) remoteTabs.push({ device: v.device, name: v.name || (r.device && r.device.name) || 'Device', platform: (r.device && r.device.platform) || '', t: r.openTabs.t || v.updated || 0, tabs: r.openTabs.tabs.filter(isTab).slice(0, 60).map((x) => ({ url: x.url, title: String(x.title || x.url).slice(0, 200) })) });
+    const got = new Set(cfg().receivedTabs || []); const fresh = [];
+    for (const x of Array.isArray(r.sentTabs) ? r.sentTabs : []) if (x && x.to === cfg().deviceId && x.id && !got.has(x.id) && isTab(x) && Date.now() - (x.t || 0) < 14 * 864e5) { fresh.push({ ...x, from: v.name || 'another device' }); got.add(x.id); }
+    if (fresh.length) {
+      setCfg({ receivedTabs: [...got].slice(-300) });
+      const win = BrowserWindow.getAllWindows().find((w) => !w.isDestroyed() && w.webContents.getURL().includes('/ui/index.html'));
+      for (const x of fresh) if (win) win.webContents.send('tab:open', { url: x.url, background: true });
+      if (win) win.webContents.send('toast', fresh.length === 1 ? `📲 Tab from ${fresh[0].from}: ${String(fresh[0].title || fresh[0].url).slice(0, 60)}` : `📲 ${fresh.length} tabs from your other devices`);
+    }
+  }
+  uiHandle('account:remote-tabs', () => ({ signedIn: !!secret, devices: remoteTabs.filter((d) => d.tabs.length).sort((a, b) => b.t - a.t), targets: (cfg().devices || []).filter((d) => d.device !== cfg().deviceId).map((d) => ({ device: d.device, name: d.name })) }));
+  uiHandle('account:send-tab', (_e, { to, url, title }) => {
+    if (!secret) return { error: 'Sign in to your NoamAccount first.' };
+    if (!/^https?:\/\//i.test(url || '') || !(cfg().devices || []).some((d) => d.device === to)) return { error: 'Can’t send that.' };
+    const list = (cfg().sentTabs || []).filter((x) => Date.now() - x.t < 14 * 864e5);
+    list.push({ id: crypto.randomBytes(8).toString('hex'), to, url: String(url).slice(0, 4000), title: String(title || url).slice(0, 200), t: Date.now() });
+    setCfg({ sentTabs: list.slice(-50) });
+    run().catch(() => {});
+    return { ok: true };
+  });
   function merge(remote) {
     const r = syncer.merge({ ...remote, passwords: undefined }); // bookmarks, settings, extras
     if (cfg().passwords && remote.passwords) r.passwords = syncer.passwords.mergeFrom(remote.passwords);
@@ -82,11 +109,11 @@ module.exports = function setupAccount({ settings, history, userData, uiHandle, 
     busy = true; set({ state: 'syncing', error: '' });
     try {
       const { vaults } = await api('GET', '/v1/vaults');
-      const result = {}; const devices = [];
+      const result = {}; const devices = []; remoteTabs = [];
       for (const v of vaults) {
         devices.push({ device: v.device, name: v.name, updated: v.updated, me: v.device === cfg().deviceId });
         if (v.device === cfg().deviceId) continue;
-        try { const r = merge(unlock(v.blob, secret.enc)); for (const k of Object.keys(r)) result[k] = result[k] || r[k]; } catch (e) { console.error('account merge', v.device, e.message); }
+        try { const plain = unlock(v.blob, secret.enc); const r = merge(plain); for (const k of Object.keys(r)) result[k] = result[k] || r[k]; takeTabs(v, plain); } catch (e) { console.error('account merge', v.device, e.message); }
       }
       syncer.emit('merged', result);
       if (result.passwords) broadcastPages('passwords', {});

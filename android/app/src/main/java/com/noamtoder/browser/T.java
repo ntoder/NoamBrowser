@@ -150,5 +150,12 @@ public final class T {
         he("Long-press a tab to close it", "לחיצה ארוכה על כרטיסייה סוגרת אותה");
         he("{0} tabs", "{0} כרטיסיות");
         he("Open {0} in the app?", "לפתוח את {0} באפליקציה?");
+        he("Tab from {0}: {1}", "כרטיסייה מ{0}: {1}");
+        he("{0} tabs from your other devices", "{0} כרטיסיות מהמכשירים האחרים שלך");
+        he("Tabs on your other devices", "כרטיסיות במכשירים האחרים שלך");
+        he("No open tabs on your other devices right now", "אין כרגע כרטיסיות פתוחות במכשירים האחרים שלך");
+        he("Send to device", "שליחה למכשיר");
+        he("Sign in on your computer to send tabs to it", "יש להתחבר במחשב כדי לשלוח אליו כרטיסיות");
+        he("Sent to {0}. It opens there the next time it syncs.", "נשלח אל {0}. הכרטיסייה תיפתח שם בסנכרון הבא.");
     }
 }

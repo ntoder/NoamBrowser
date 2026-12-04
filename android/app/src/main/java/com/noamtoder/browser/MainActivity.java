@@ -432,6 +432,7 @@ public class MainActivity extends Activity {
         head.addView(title, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
         head.addView(pillBtn("+ " + t("New tab"), v -> { d.dismiss(); newTab(null, false, true); }));
         head.addView(pillBtn("🕶", v -> { d.dismiss(); newTab(null, true, true); }));
+        if (vault.signedIn()) head.addView(pillBtn("💻", v -> { d.dismiss(); showRemoteTabs(); }));
         head.addView(pillBtn(t("Close all"), v -> { d.dismiss(); for (Tab x : new ArrayList<>(tabs)) closeTab(x); }));
         box.addView(head);
         GridView grid = new GridView(this);
@@ -794,7 +795,9 @@ public class MainActivity extends Activity {
             m.add(0, 14, 0, "📖 " + t("Reader view"));
             m.add(0, 8, 0, t("Desktop site")).setCheckable(true).setChecked(cur.desktop);
             m.add(0, 15, 0, t("Add to home screen"));
+            if (vault.signedIn() && !cur.priv) m.add(0, 19, 0, "📲 " + t("Send to device"));
         }
+        if (vault.signedIn()) m.add(0, 18, 0, "💻 " + t("Tabs on your other devices"));
         m.add(0, 9, 0, t("Bookmarks"));
         m.add(0, 10, 0, t("History"));
         m.add(0, 16, 0, t("Passwords"));
@@ -824,6 +827,8 @@ public class MainActivity extends Activity {
             case 15: addToHome(); break;
             case 16: unlockThen(this::showPasswords); break;
             case 17: showAccount(); break;
+            case 18: showRemoteTabs(); break;
+            case 19: sendToDevice(); break;
         }
     }
 
@@ -1096,10 +1101,49 @@ public class MainActivity extends Activity {
                 syncing = false;
                 if (g.contains("bookmarks") || g.contains("history")) for (Tab x : tabs) if (isStart(x) && x.url.startsWith(START)) openStart(x);
                 if (accountRefresh != null) accountRefresh.run();
+                showIncoming();
             });
         }).start();
     }
     private Runnable accountRefresh;
+
+    // ------------------------------------------------------------------ tabs across devices
+    private void showIncoming() {
+        List<JSONObject> got;
+        synchronized (vault.incoming) { got = new ArrayList<>(vault.incoming); vault.incoming.clear(); }
+        if (got.isEmpty()) return;
+        if (got.size() == 1) {
+            JSONObject x = got.get(0);
+            prompt("📲 " + f("Tab from {0}: {1}", x.optString("from"), x.optString("title")), new String[]{t("Open")}, new Runnable[]{() -> newTab(x.optString("url"), false, false)});
+        } else {
+            prompt("📲 " + f("{0} tabs from your other devices", got.size()), new String[]{t("Open")}, new Runnable[]{() -> { for (JSONObject x : got) newTab(x.optString("url"), false, false); }});
+        }
+    }
+
+    private void showRemoteTabs() {
+        if (!vault.signedIn()) { showAccount(); return; }
+        JSONArray r = vault.remoteTabs;
+        if (r.length() == 0) { toast(t("No open tabs on your other devices right now")); syncSoon(0); return; }
+        List<String> labels = new ArrayList<>(); final List<String> urls = new ArrayList<>();
+        for (int i = 0; i < r.length(); i++) {
+            JSONObject d = r.optJSONObject(i); JSONArray tbs = d.optJSONArray("tabs");
+            labels.add((d.optString("platform").equals("android") ? "📱 " : "💻 ") + d.optString("name")); urls.add(null);
+            for (int k = 0; tbs != null && k < tbs.length(); k++) { JSONObject x = tbs.optJSONObject(k); labels.add("     " + x.optString("title")); urls.add(x.optString("url")); }
+        }
+        listDialog(t("Tabs on your other devices"), labels, pos -> { if (urls.get(pos) != null) newTab(urls.get(pos), false, false); }, null);
+    }
+
+    private void sendToDevice() {
+        if (!vault.signedIn()) { showAccount(); return; }
+        final List<JSONObject> others = new ArrayList<>();
+        for (int i = 0; i < vault.devices.length(); i++) { JSONObject d = vault.devices.optJSONObject(i); if (d != null && !vault.deviceId().equals(d.optString("device"))) others.add(d); }
+        if (others.isEmpty()) { toast(t("Sign in on your computer to send tabs to it")); return; }
+        String[] names = new String[others.size()]; for (int i = 0; i < names.length; i++) names[i] = others.get(i).optString("name");
+        final String url = cur.url, title = cur.title;
+        new AlertDialog.Builder(this).setTitle("📲 " + t("Send to device")).setItems(names, (d, w) -> {
+            try { vault.sendTab(others.get(w).optString("device"), url, title); syncSoon(0); toast(f("Sent to {0}. It opens there the next time it syncs.", names[w])); } catch (Exception e) { toast(e.getMessage()); }
+        }).show();
+    }
 
     private void showAccount() {
         LinearLayout box = new LinearLayout(this); box.setOrientation(LinearLayout.VERTICAL); box.setPadding(dp(22), dp(8), dp(22), dp(4));
@@ -1334,9 +1378,13 @@ public class MainActivity extends Activity {
 
     // ------------------------------------------------------------------ lifecycle
     private void saveTabs() {
-        StringBuilder sb = new StringBuilder();
-        for (Tab x : tabs) if (!x.priv && x.url != null && x.url.startsWith("http")) sb.append(x.url).append('\n');
+        StringBuilder sb = new StringBuilder(); JSONArray open = new JSONArray();
+        for (Tab x : tabs) if (!x.priv && x.url != null && x.url.startsWith("http")) {
+            sb.append(x.url).append('\n');
+            try { open.put(new JSONObject().put("url", x.url).put("title", TextUtils.isEmpty(x.title) ? x.url : x.title)); } catch (Exception ignored) { }
+        }
         prefs.edit().putString("tabs", sb.toString()).apply();
+        if (vault != null) vault.openTabs = open;
     }
 
     @Override
