@@ -20,7 +20,18 @@ Claude is now in the sidebar, next to ChatGPT. Click it and Claude opens beside 
 - **Pull down to reload.**
 - **Add to home screen:** put any site on your home screen like an app.
 - **In-app updates:** NoamBrowser tells you when there's a new version and installs it in one tap.
-- **Text size** setting, and a nicer start page with your favourite sites.
+- **A whole new look:** a bottom toolbar (back, forward, home, tabs, menu) like Chrome and Samsung Internet, a menu that slides up with big icon buttons, the 🔒 lock and 🛡 blocked-ads count right in the address bar, modern Android dialogs, and a new start page with a greeting, a big search box and site icons.
+- **Reading list** 📚 that syncs with the reading list on your computer.
+- **Voice search** 🎤, **QR code** 🔳 for any page, **Translate** 🌐 and **Print / save as PDF** 🖨️.
+- **Turn off blocking for one site** (tap the shield), **text size** buttons, and a quick dark-mode switch in the menu.
+- Long-press the tab counter for a quick tab menu, and an option to **close tabs you haven't used for a week**.
+- If a page crashes, only that tab reloads. The app keeps running.
+
+## 🧩 More sidebar apps (desktop)
+Click **+** in the sidebar to add Gemini, Perplexity, Gmail, Google Calendar, Keep, Translate, YouTube Music, Spotify, Outlook, Notion, Todoist, Telegram, Wikipedia and more in one click.
+
+## ✨ What's new page
+After this update NoamBrowser shows what's new once. You can open it again from **Menu → What's new**.
 
 # NoamBrowser 3.3.3 🍎 One-click updates on Mac
 
