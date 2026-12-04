@@ -21,6 +21,8 @@ import android.graphics.Bitmap;
 import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.Typeface;
+import android.graphics.drawable.ColorDrawable;
+import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
 import android.graphics.drawable.Icon;
 import android.net.Uri;
@@ -41,6 +43,7 @@ import android.view.KeyEvent;
 import android.view.Menu;
 import android.view.View;
 import android.view.ViewGroup;
+import android.view.Window;
 import android.view.WindowInsets;
 import android.view.WindowInsetsController;
 import android.view.inputmethod.EditorInfo;
@@ -65,6 +68,7 @@ import android.widget.CheckBox;
 import android.widget.EditText;
 import android.widget.FrameLayout;
 import android.widget.GridView;
+import android.widget.HorizontalScrollView;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ListPopupWindow;
@@ -108,7 +112,7 @@ public class MainActivity extends Activity {
     // ------------------------------------------------------------------ state
     static class Tab {
         WebView wv; boolean priv; String title = ""; String url = ""; int blocked = 0; boolean desktop = false;
-        Bitmap thumb, icon; boolean loginOffered = false; String lastCaptured = "";
+        Bitmap thumb, icon; boolean loginOffered = false; String lastCaptured = ""; volatile String host = "";
     }
     private final List<Tab> tabs = new ArrayList<>();
     private Tab cur;
@@ -118,11 +122,14 @@ public class MainActivity extends Activity {
     private final Handler ui = new Handler(Looper.getMainLooper());
     private static final HashSet<String> BLOCK = new HashSet<>();
     private static volatile boolean blockLoaded = false;
+    private final java.util.Set<String> allowSites = java.util.concurrent.ConcurrentHashMap.newKeySet(); // sites where you turned blocking off
+    private final java.util.concurrent.atomic.AtomicLong totalBlocked = new java.util.concurrent.atomic.AtomicLong();
     private boolean darkUi;
     private boolean profilesOk;
 
     private EditText address;
-    private TextView tabsBtn;
+    private TextView tabsBtn, shieldChip;
+    private ImageView backBtn, fwdBtn, lockIcon;
     private ProgressBar progress;
     private SwipeRefreshLayout swipe;
     private FrameLayout content;
@@ -168,7 +175,7 @@ public class MainActivity extends Activity {
         String dark = prefs.getString("dark", "auto");
         darkUi = "on".equals(dark) || ("auto".equals(dark) && systemDark());
         // a dark theme is what lets web pages be darkened too
-        setTheme(darkUi ? android.R.style.Theme_Material_NoActionBar : android.R.style.Theme_Material_Light_NoActionBar);
+        setTheme(darkUi ? android.R.style.Theme_DeviceDefault_NoActionBar : android.R.style.Theme_DeviceDefault_Light_NoActionBar);
         super.onCreate(saved);
         T.setLanguage(prefs.getString("lang", "auto"));
         data = new Data(this);
@@ -177,6 +184,8 @@ public class MainActivity extends Activity {
         profilesOk = WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE);
         if (profilesOk) { try { ProfileStore.getInstance().deleteProfile(PRIVATE_PROFILE); } catch (Exception ignored) { } } // private logins never outlive the app
         loadBlocklist();
+        allowSites.addAll(prefs.getStringSet("adAllow", new HashSet<>()));
+        totalBlocked.set(prefs.getLong("totalBlocked", 0));
         buildUi();
         CookieManager.getInstance().setAcceptCookie(true);
 
@@ -223,9 +232,19 @@ public class MainActivity extends Activity {
         root.setOrientation(LinearLayout.VERTICAL);
         root.setBackgroundColor(bg);
 
+        // ---- top: one rounded address pill with the lock, the address and the shield count
         LinearLayout bar = new LinearLayout(this);
         bar.setGravity(Gravity.CENTER_VERTICAL);
-        bar.setPadding(dp(8), dp(6), dp(4), dp(6));
+        bar.setPadding(dp(10), dp(8), dp(10), dp(8));
+        LinearLayout pillBox = new LinearLayout(this);
+        pillBox.setGravity(Gravity.CENTER_VERTICAL);
+        GradientDrawable pill = new GradientDrawable();
+        pill.setColor(soft()); pill.setCornerRadius(dp(24));
+        pillBox.setBackground(pill);
+        pillBox.setPadding(dp(12), 0, dp(6), 0);
+        lockIcon = icon(R.drawable.ic_search, 18);
+        lockIcon.setOnClickListener(v -> siteInfo());
+        pillBox.addView(lockIcon, new LinearLayout.LayoutParams(dp(30), dp(44)));
 
         address = new EditText(this);
         address.setSingleLine(true);
@@ -237,40 +256,28 @@ public class MainActivity extends Activity {
         address.setImeOptions(EditorInfo.IME_ACTION_GO);
         address.setSelectAllOnFocus(true);
         address.setTextDirection(View.TEXT_DIRECTION_LTR);
-        GradientDrawable pill = new GradientDrawable();
-        pill.setColor(soft()); pill.setCornerRadius(dp(22));
-        address.setBackground(pill);
-        address.setPadding(dp(16), dp(9), dp(16), dp(9));
+        address.setBackgroundColor(Color.TRANSPARENT);
+        address.setPadding(dp(4), dp(10), dp(4), dp(10));
         address.setOnEditorActionListener((v, id, ev) -> {
             if (id == EditorInfo.IME_ACTION_GO || (ev != null && ev.getKeyCode() == KeyEvent.KEYCODE_ENTER)) { go(address.getText().toString()); return true; }
             return false;
         });
-        address.setOnFocusChangeListener((v, has) -> { if (!has) { showUrl(); if (suggest != null) suggest.dismiss(); } });
+        address.setOnFocusChangeListener((v, has) -> { shieldChip.setVisibility(has ? View.GONE : View.VISIBLE); if (!has) { showUrl(); if (suggest != null) suggest.dismiss(); } });
         address.addTextChangedListener(new TextWatcher() {
             public void beforeTextChanged(CharSequence s, int a, int b, int c) { }
             public void onTextChanged(CharSequence s, int a, int b, int c) { }
             public void afterTextChanged(Editable e) { if (address.hasFocus()) suggestFor(e.toString()); }
         });
-        bar.addView(address, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+        pillBox.addView(address, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
 
-        tabsBtn = new TextView(this);
-        tabsBtn.setGravity(Gravity.CENTER);
-        tabsBtn.setTypeface(Typeface.DEFAULT_BOLD);
-        tabsBtn.setTextSize(13);
-        tabsBtn.setTextColor(fg);
-        GradientDrawable box = new GradientDrawable();
-        box.setStroke(dp(2), fg); box.setCornerRadius(dp(6));
-        tabsBtn.setBackground(box);
-        LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(dp(28), dp(28));
-        tlp.setMargins(dp(10), 0, dp(6), 0);
-        tabsBtn.setOnClickListener(v -> showTabs());
-        bar.addView(tabsBtn, tlp);
-
-        TextView more = new TextView(this);
-        more.setText("⋮"); more.setTextSize(24); more.setTypeface(Typeface.DEFAULT_BOLD);
-        more.setTextColor(fg); more.setGravity(Gravity.CENTER);
-        more.setOnClickListener(this::showMenu);
-        bar.addView(more, new LinearLayout.LayoutParams(dp(40), dp(44)));
+        shieldChip = new TextView(this);
+        shieldChip.setTextSize(12); shieldChip.setTypeface(Typeface.DEFAULT_BOLD); shieldChip.setGravity(Gravity.CENTER);
+        shieldChip.setTextColor(Color.parseColor("#1F9D55"));
+        GradientDrawable chip = new GradientDrawable(); chip.setColor(darkUi ? Color.parseColor("#163A2A") : Color.parseColor("#DDF5E7")); chip.setCornerRadius(dp(14));
+        shieldChip.setBackground(chip); shieldChip.setPadding(dp(9), dp(4), dp(9), dp(4));
+        shieldChip.setOnClickListener(v -> siteInfo());
+        pillBox.addView(shieldChip);
+        bar.addView(pillBox, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
         root.addView(bar);
 
         progress = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
@@ -292,11 +299,12 @@ public class MainActivity extends Activity {
         promptBar = new LinearLayout(this);
         promptBar.setGravity(Gravity.CENTER_VERTICAL);
         promptBar.setPadding(dp(14), dp(8), dp(6), dp(8));
-        promptBar.setBackgroundColor(soft());
+        GradientDrawable pc = new GradientDrawable(); pc.setColor(soft()); pc.setCornerRadius(dp(16)); promptBar.setBackground(pc);
         promptBar.setVisibility(View.GONE);
         promptText = new TextView(this); promptText.setTextColor(fg); promptText.setTextSize(14);
         promptBar.addView(promptText, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
-        root.addView(promptBar);
+        LinearLayout.LayoutParams plp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT); plp.setMargins(dp(10), dp(6), dp(10), dp(6));
+        root.addView(promptBar, plp);
 
         // find in page
         findBar = new LinearLayout(this);
@@ -319,6 +327,36 @@ public class MainActivity extends Activity {
         findBar.addView(smallBtn("✕", v -> closeFind()));
         root.addView(findBar);
 
+        // ---- bottom toolbar, like Chrome and Samsung Internet: back, forward, home, tabs, menu
+        LinearLayout bottom = new LinearLayout(this);
+        bottom.setGravity(Gravity.CENTER_VERTICAL);
+        bottom.setPadding(dp(6), dp(2), dp(6), dp(2));
+        bottom.setBackgroundColor(bg);
+        backBtn = icon(R.drawable.ic_back, 24); backBtn.setOnClickListener(v -> { if (cur != null && cur.wv.canGoBack()) cur.wv.goBack(); });
+        fwdBtn = icon(R.drawable.ic_forward, 24); fwdBtn.setOnClickListener(v -> { if (cur != null && cur.wv.canGoForward()) cur.wv.goForward(); });
+        ImageView home = icon(R.drawable.ic_home, 24); home.setOnClickListener(v -> { if (cur != null) openStart(cur); });
+        tabsBtn = new TextView(this);
+        tabsBtn.setGravity(Gravity.CENTER);
+        tabsBtn.setTypeface(Typeface.DEFAULT_BOLD);
+        tabsBtn.setTextSize(12);
+        tabsBtn.setTextColor(fg);
+        GradientDrawable box = new GradientDrawable();
+        box.setStroke(dp(2), fg); box.setCornerRadius(dp(7));
+        tabsBtn.setBackground(box);
+        tabsBtn.setOnClickListener(v -> showTabs());
+        tabsBtn.setOnLongClickListener(v -> { newTab(null, false, true); return true; });
+        ImageView more = icon(R.drawable.ic_more, 24); more.setOnClickListener(v -> showSheet());
+        LinearLayout.LayoutParams cell = new LinearLayout.LayoutParams(0, dp(52), 1);
+        bottom.addView(backBtn, cell); bottom.addView(fwdBtn, new LinearLayout.LayoutParams(0, dp(52), 1)); bottom.addView(home, new LinearLayout.LayoutParams(0, dp(52), 1));
+        FrameLayout tabsCell = new FrameLayout(this);
+        tabsCell.addView(tabsBtn, new FrameLayout.LayoutParams(dp(26), dp(26), Gravity.CENTER));
+        tabsCell.setOnClickListener(v -> showTabs());
+        bottom.addView(tabsCell, new LinearLayout.LayoutParams(0, dp(52), 1));
+        bottom.addView(more, new LinearLayout.LayoutParams(0, dp(52), 1));
+        View line = new View(this); line.setBackgroundColor(darkUi ? Color.parseColor("#2A2547") : Color.parseColor("#ECE9F6"));
+        root.addView(line, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 1));
+        root.addView(bottom);
+
         root.setOnApplyWindowInsetsListener((v, ins) -> {
             if (Build.VERSION.SDK_INT >= 30) {
                 android.graphics.Insets s = ins.getInsets(WindowInsets.Type.systemBars() | WindowInsets.Type.ime());
@@ -334,6 +372,18 @@ public class MainActivity extends Activity {
             int light = WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS | WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS;
             if (ic != null) ic.setSystemBarsAppearance(darkUi ? 0 : light, light);
         }
+    }
+
+    private ImageView icon(int res, int sizeDp) {
+        ImageView v = new ImageView(this);
+        v.setImageResource(res); v.setColorFilter(fg());
+        v.setScaleType(ImageView.ScaleType.CENTER);
+        v.setAdjustViewBounds(false);
+        int pad = Math.max(0, (24 - sizeDp) / 2);
+        v.setPadding(dp(pad), dp(pad), dp(pad), dp(pad));
+        android.util.TypedValue tv = new android.util.TypedValue();
+        if (getTheme().resolveAttribute(android.R.attr.selectableItemBackgroundBorderless, tv, true)) v.setBackgroundResource(tv.resourceId);
+        return v;
     }
 
     private TextView smallBtn(String s, View.OnClickListener l) {
@@ -390,6 +440,7 @@ public class MainActivity extends Activity {
         progress.setVisibility(View.INVISIBLE);
         hidePrompt();
         showUrl();
+        updateChrome();
     }
 
     private Bitmap snapshot(WebView wv) {
@@ -424,7 +475,7 @@ public class MainActivity extends Activity {
     // the tab grid: a picture of every tab, tap to switch, ✕ to close
     private void showTabs() {
         if (cur != null) cur.thumb = snapshot(cur.wv);
-        Dialog d = new Dialog(this, darkUi ? android.R.style.Theme_Material_NoActionBar : android.R.style.Theme_Material_Light_NoActionBar);
+        Dialog d = new Dialog(this, darkUi ? android.R.style.Theme_DeviceDefault_NoActionBar : android.R.style.Theme_DeviceDefault_Light_NoActionBar);
         LinearLayout box = new LinearLayout(this); box.setOrientation(LinearLayout.VERTICAL); box.setBackgroundColor(bg());
         box.setOnApplyWindowInsetsListener((v, ins) -> {
             if (Build.VERSION.SDK_INT >= 30) { android.graphics.Insets b = ins.getInsets(WindowInsets.Type.systemBars()); v.setPadding(b.left, b.top, b.right, b.bottom); }
@@ -504,8 +555,9 @@ public class MainActivity extends Activity {
 
         wv.setWebViewClient(new WebViewClient() {
             @Override public WebResourceResponse shouldInterceptRequest(WebView view, WebResourceRequest req) {
-                if (!req.isForMainFrame() && prefs.getBoolean("adblock", true) && isBlocked(req.getUrl().getHost())) {
-                    tb.blocked++;
+                if (!req.isForMainFrame() && prefs.getBoolean("adblock", true) && !allowSites.contains(tb.host) && isBlocked(req.getUrl().getHost())) {
+                    tb.blocked++; totalBlocked.incrementAndGet();
+                    if (tb == cur) { ui.removeCallbacks(chromeR); ui.postDelayed(chromeR, 250); }
                     return new WebResourceResponse("text/plain", "utf-8", new ByteArrayInputStream(new byte[0]));
                 }
                 return null;
@@ -532,11 +584,12 @@ public class MainActivity extends Activity {
             }
             @Override public void onPageStarted(WebView view, String url, Bitmap favicon) {
                 tb.blocked = 0; tb.url = url; tb.loginOffered = false; tb.lastCaptured = "";
-                if (tb == cur) { progress.setVisibility(View.VISIBLE); showUrl(); }
+                String h = Uri.parse(url).getHost(); tb.host = h == null ? "" : h.toLowerCase(Locale.ROOT);
+                if (tb == cur) { progress.setVisibility(View.VISIBLE); showUrl(); updateChrome(); }
             }
             @Override public void onPageFinished(WebView view, String url) {
                 tb.url = url;
-                if (tb == cur) { progress.setVisibility(View.INVISIBLE); showUrl(); }
+                if (tb == cur) { progress.setVisibility(View.INVISIBLE); showUrl(); updateChrome(); }
                 if (!tb.priv && url.startsWith("http")) data.addHistory(url, view.getTitle());
                 if (url.startsWith("http")) view.evaluateJavascript(PW_JS, null);
                 saveTabs();
@@ -545,7 +598,7 @@ public class MainActivity extends Activity {
 
         wv.setWebChromeClient(new WebChromeClient() {
             @Override public void onProgressChanged(WebView view, int p) { if (tb == cur) progress.setProgress(p); }
-            @Override public void onReceivedTitle(WebView view, String title) { tb.title = title; }
+            @Override public void onReceivedTitle(WebView view, String title) { tb.title = title; if (tb == cur) updateChrome(); }
             @Override public void onReceivedIcon(WebView view, Bitmap icon) { tb.icon = icon; }
             @Override public void onShowCustomView(View v, CustomViewCallback cb) { enterFull(v, cb); }
             @Override public void onHideCustomView() { exitFull(); }
@@ -766,26 +819,181 @@ public class MainActivity extends Activity {
         for (String[] s : top) {
             String host = Uri.parse(s[0]).getHost(); if (host == null || host.isEmpty()) continue;
             String letter = host.replaceFirst("^www\\.", "").substring(0, 1).toUpperCase(Locale.ROOT);
-            tiles.append("<a class=t href=\"").append(esc(s[0])).append("\"><span>").append(esc(letter)).append("</span><b>").append(esc(TextUtils.isEmpty(s[1]) ? host : s[1])).append("</b></a>");
+            String name = TextUtils.isEmpty(s[1]) ? host.replaceFirst("^www\\.", "") : s[1];
+            tiles.append("<a class=t href=\"").append(esc(s[0])).append("\"><span><img src=\"https://icons.duckduckgo.com/ip3/").append(esc(host)).append(".ico\" alt=\"\" onerror=\"this.remove()\"><em>").append(esc(letter)).append("</em></span><b>").append(esc(name)).append("</b></a>");
         }
         boolean dk = darkUi || priv;
-        String bg = priv ? "#1B1330" : dk ? "#17142A" : "#FBFAFF", fg = dk ? "#EDEAFB" : "#1C1835", tile = dk ? "#2A2547" : "#F1EEFA";
-        String note = priv ? "🕶 " + t(profilesOk ? "Private tab: NoamBrowser won’t save the sites you visit, and your logins here are separate." : "Private tab: NoamBrowser won’t save the sites you visit.") : "🛡 " + t("Ads and trackers are blocked.");
-        String links = "<div class=l><a href='noam://bookmarks'>★ " + esc(t("Bookmarks")) + "</a><a href='noam://history'>🕘 " + esc(t("History")) + "</a>"
-                + (vault.signedIn() ? "" : "<a href='noam://account'>☁ " + esc(t("Sign in")) + "</a>") + "</div>";
+        String bg = priv ? "linear-gradient(160deg,#1B1330,#2A1650)" : dk ? "linear-gradient(160deg,#151229,#211A45)" : "linear-gradient(160deg,#FBFAFF,#EEE9FF)";
+        String fg = dk ? "#EDEAFB" : "#1C1835", tile = dk ? "rgba(255,255,255,.08)" : "#FFFFFF", sub = dk ? "#A9A3C9" : "#6E6890";
+        int hr = Calendar.getInstance().get(Calendar.HOUR_OF_DAY);
+        String hello = t(hr < 5 ? "Good night" : hr < 12 ? "Good morning" : hr < 17 ? "Good afternoon" : hr < 21 ? "Good evening" : "Good night");
+        if (vault.signedIn()) hello += ", " + vault.user;
+        String note = priv ? "🕶 " + t(profilesOk ? "Private tab: NoamBrowser won’t save the sites you visit, and your logins here are separate." : "Private tab: NoamBrowser won’t save the sites you visit.")
+                : "🛡 " + f("{0} ads and trackers blocked so far", String.format(Locale.getDefault(), "%,d", totalBlocked.get()));
+        String engine = searchUrl("").replace("\"", "");
+        String links = "<div class=l><a href='noam://bookmarks'>⭐ " + esc(t("Bookmarks")) + "</a><a href='noam://history'>🕘 " + esc(t("History")) + "</a>"
+                + (vault.signedIn() ? "" : "<a href='noam://account'>☁️ " + esc(t("Sign in")) + "</a>") + "</div>";
         return "<!doctype html><html dir='" + (T.hebrew ? "rtl" : "ltr") + "'><head><meta name=viewport content='width=device-width,initial-scale=1'><meta name=color-scheme content='" + (dk ? "dark" : "light") + "'><title>" + esc(t(priv ? "Private tab" : "New tab")) + "</title><style>"
-                + "body{margin:0;font-family:system-ui,sans-serif;background:" + bg + ";color:" + fg + ";display:flex;flex-direction:column;align-items:center;padding:11vh 18px 30px}"
-                + "h1{font-size:30px;margin:0 0 6px;letter-spacing:-.5px;direction:ltr}h1 i{color:" + ACCENT + ";font-style:normal}p{opacity:.7;margin:0 0 24px;text-align:center;font-size:14px;max-width:420px}"
-                + ".g{display:grid;grid-template-columns:repeat(4,1fr);gap:14px 8px;width:100%;max-width:440px}"
-                + ".t{display:flex;flex-direction:column;align-items:center;gap:6px;text-decoration:none;color:inherit;min-width:0}"
-                + ".t span{width:52px;height:52px;border-radius:16px;background:" + tile + ";display:grid;place-items:center;font-weight:800;font-size:20px;color:" + ACCENT + "}"
+                + "*{box-sizing:border-box}html{min-height:100%;background:" + bg + "}body{margin:0;font-family:system-ui,sans-serif;color:" + fg + ";display:flex;flex-direction:column;align-items:center;padding:9vh 18px 30px;min-height:100vh}"
+                + ".logo{font-size:15px;font-weight:800;letter-spacing:.3px;direction:ltr;opacity:.9}.logo i{color:" + ACCENT + ";font-style:normal}"
+                + "h1{font-size:28px;margin:6px 0 18px;font-weight:700;text-align:center}"
+                + "form{width:100%;max-width:520px;display:flex;align-items:center;background:" + tile + ";border-radius:28px;padding:4px 6px 4px 18px;box-shadow:0 6px 24px rgba(60,40,140," + (dk ? ".35" : ".12") + ")}"
+                + "form input{flex:1;border:0;outline:0;background:transparent;font:16px system-ui;color:inherit;padding:12px 4px;min-width:0}"
+                + "form button{border:0;width:44px;height:44px;border-radius:50%;background:" + ACCENT + ";color:#fff;font-size:18px}"
+                + ".g{display:grid;grid-template-columns:repeat(4,1fr);gap:18px 8px;width:100%;max-width:460px;margin-top:30px}"
+                + ".t{display:flex;flex-direction:column;align-items:center;gap:7px;text-decoration:none;color:inherit;min-width:0}"
+                + ".t span{position:relative;width:56px;height:56px;border-radius:18px;background:" + tile + ";display:grid;place-items:center;box-shadow:0 3px 12px rgba(60,40,140," + (dk ? ".3" : ".10") + ")}"
+                + ".t span img{width:28px;height:28px;border-radius:6px;position:relative;z-index:1;background:" + tile + "}.t span em{position:absolute;font-style:normal;font-weight:800;font-size:20px;color:" + ACCENT + "}"
                 + ".t b{font-weight:500;font-size:12px;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}"
-                + ".l{display:flex;gap:10px;margin-top:30px;flex-wrap:wrap;justify-content:center}.l a{color:inherit;text-decoration:none;background:" + tile + ";padding:9px 14px;border-radius:99px;font-size:14px}"
-                + "</style></head><body><h1>Noam<i>Browser</i></h1><p>" + esc(note) + "</p>"
-                + "<div class=g>" + tiles + "</div>" + (priv ? "" : links) + "</body></html>";
+                + "p{color:" + sub + ";margin:26px 0 0;text-align:center;font-size:13px;max-width:420px}"
+                + ".l{display:flex;gap:10px;margin-top:18px;flex-wrap:wrap;justify-content:center}.l a{color:inherit;text-decoration:none;background:" + tile + ";padding:10px 16px;border-radius:99px;font-size:14px;box-shadow:0 2px 8px rgba(60,40,140,.08)}"
+                + "</style></head><body><div class=logo>Noam<i>Browser</i></div><h1>" + esc(hello) + "</h1>"
+                + "<form onsubmit=\"var q=this.q.value.trim();if(q)location.href='" + esc(engine) + "'+encodeURIComponent(q);return false\"><input name=q placeholder=\"" + esc(t("Search the web")) + "\" autocomplete=off><button aria-label=go>➜</button></form>"
+                + "<div class=g>" + tiles + "</div><p>" + esc(note) + "</p>" + (priv ? "" : links) + "</body></html>";
     }
 
-    // ------------------------------------------------------------------ menu
+    // ------------------------------------------------------------------ the toolbar's live state: back/forward, lock, shield count
+    private final Runnable chromeR = this::updateChrome;
+    private void updateChrome() {
+        if (cur == null || backBtn == null) return;
+        backBtn.setAlpha(cur.wv.canGoBack() ? 1f : .3f);
+        fwdBtn.setAlpha(cur.wv.canGoForward() ? 1f : .3f);
+        boolean web = cur.url != null && cur.url.startsWith("http"), secure = web && cur.url.startsWith("https");
+        lockIcon.setImageResource(!web ? R.drawable.ic_search : secure ? R.drawable.ic_lock : R.drawable.ic_info);
+        lockIcon.setColorFilter(web && !secure ? Color.parseColor("#D9822B") : fg());
+        boolean off = web && (allowSites.contains(cur.host) || !prefs.getBoolean("adblock", true));
+        shieldChip.setVisibility(web && !address.hasFocus() ? View.VISIBLE : View.GONE);
+        Drawable sh = getDrawable(R.drawable.ic_shield).mutate();
+        int col = off ? Color.parseColor("#8C86AD") : Color.parseColor("#1F9D55");
+        sh.setTint(col); sh.setBounds(0, 0, dp(13), dp(13));
+        shieldChip.setCompoundDrawablesRelative(sh, null, null, null); shieldChip.setCompoundDrawablePadding(dp(4));
+        shieldChip.setTextColor(col);
+        shieldChip.setText(off ? t("Off") : String.valueOf(cur.blocked));
+    }
+
+    // tap the lock or the shield: is the site secure, what was blocked, and blocking on/off for this site
+    private void siteInfo() {
+        if (cur == null || cur.url == null || !cur.url.startsWith("http")) { address.requestFocus(); return; }
+        final String host = cur.host; final boolean off = allowSites.contains(host);
+        String msg = (cur.url.startsWith("https") ? "🔒 " + t("The connection to this site is secure.") : "⚠️ " + t("This site isn’t secure. Don’t type passwords or card numbers here."))
+                + "\n\n🛡 " + (off ? t("Ad and tracker blocking is off for this site.") : f("{0} ads and trackers blocked on this page", cur.blocked))
+                + "\n\n" + f("{0} blocked since you installed NoamBrowser", String.format(Locale.getDefault(), "%,d", totalBlocked.get()));
+        new AlertDialog.Builder(this).setTitle(host).setMessage(msg)
+                .setPositiveButton(t(off ? "Turn blocking back on" : "Turn off blocking on this site"), (d, w) -> {
+                    if (off) allowSites.remove(host); else allowSites.add(host);
+                    prefs.edit().putStringSet("adAllow", new HashSet<>(allowSites)).apply();
+                    cur.wv.reload();
+                })
+                .setNegativeButton(t("Close"), null).show();
+    }
+
+    // ------------------------------------------------------------------ the menu: a sheet that slides up from the bottom
+    private void showSheet() {
+        Dialog d = new Dialog(this);
+        d.requestWindowFeature(Window.FEATURE_NO_TITLE);
+        LinearLayout box = new LinearLayout(this); box.setOrientation(LinearLayout.VERTICAL); box.setPadding(dp(16), dp(10), dp(16), dp(16));
+        GradientDrawable sbg = new GradientDrawable(); sbg.setColor(bg()); float r = dp(26); sbg.setCornerRadii(new float[]{r, r, r, r, 0, 0, 0, 0});
+        box.setBackground(sbg);
+        View handle = new View(this); GradientDrawable hg = new GradientDrawable(); hg.setColor(darkUi ? Color.parseColor("#4A4468") : Color.parseColor("#D9D4EA")); hg.setCornerRadius(dp(3)); handle.setBackground(hg);
+        LinearLayout.LayoutParams hlp = new LinearLayout.LayoutParams(dp(40), dp(5)); hlp.gravity = Gravity.CENTER_HORIZONTAL; hlp.bottomMargin = dp(12);
+        box.addView(handle, hlp);
+        final boolean web = cur != null && cur.url != null && cur.url.startsWith("http");
+        if (web) {
+            LinearLayout head = new LinearLayout(this); head.setGravity(Gravity.CENTER_VERTICAL); head.setPadding(dp(4), 0, 0, dp(10));
+            LinearLayout txt = new LinearLayout(this); txt.setOrientation(LinearLayout.VERTICAL);
+            TextView tt = new TextView(this); tt.setText(TextUtils.isEmpty(cur.title) ? cur.host : cur.title); tt.setTextColor(fg()); tt.setTextSize(16); tt.setTypeface(Typeface.DEFAULT_BOLD); tt.setSingleLine(true); tt.setEllipsize(TextUtils.TruncateAt.END);
+            TextView hh = new TextView(this); hh.setText(cur.host); hh.setTextColor(darkUi ? Color.parseColor("#A9A3C9") : Color.parseColor("#6E6890")); hh.setTextSize(13); hh.setSingleLine(true);
+            txt.addView(tt); txt.addView(hh);
+            head.addView(txt, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+            ImageView star = icon(data.findBookmark(cur.url) != null ? R.drawable.ic_star : R.drawable.ic_star_border, 24);
+            if (data.findBookmark(cur.url) != null) star.setColorFilter(Color.parseColor(ACCENT));
+            star.setOnClickListener(v -> { d.dismiss(); bookmarkThis(); });
+            ImageView shr = icon(R.drawable.ic_share, 24); shr.setOnClickListener(v -> { d.dismiss(); share(cur.url); });
+            ImageView rl = icon(R.drawable.ic_refresh, 24); rl.setOnClickListener(v -> { d.dismiss(); cur.wv.reload(); });
+            head.addView(star, new LinearLayout.LayoutParams(dp(44), dp(44))); head.addView(shr, new LinearLayout.LayoutParams(dp(44), dp(44))); head.addView(rl, new LinearLayout.LayoutParams(dp(44), dp(44)));
+            box.addView(head);
+            // quick settings for this page
+            HorizontalScrollView hs = new HorizontalScrollView(this); hs.setHorizontalScrollBarEnabled(false);
+            LinearLayout chips = new LinearLayout(this);
+            chips.addView(chip("A−", v -> zoomText(-15)));
+            chips.addView(chip(prefs.getInt("textZoom", 100) + "%", null));
+            chips.addView(chip("A+", v -> zoomText(15)));
+            chips.addView(chip((cur.desktop ? "✓ " : "") + "🖥 " + t("Desktop site"), v -> { d.dismiss(); setDesktop(cur, !cur.desktop); }));
+            chips.addView(chip((darkUi ? "✓ " : "") + "🌙 " + t("Dark mode"), v -> { d.dismiss(); prefs.edit().putString("dark", darkUi ? "off" : "on").apply(); saveTabs(); recreate(); }));
+            hs.addView(chips); box.addView(hs);
+        }
+        List<Object[]> tiles = new ArrayList<>();
+        tiles.add(new Object[]{"➕", t("New tab"), (Runnable) () -> newTab(null, false, true)});
+        tiles.add(new Object[]{"🕶", t("Private tab"), (Runnable) () -> newTab(null, true, true)});
+        tiles.add(new Object[]{"⭐", t("Bookmarks"), (Runnable) () -> showBookmarks("")});
+        tiles.add(new Object[]{"🕘", t("History"), (Runnable) this::showHistory});
+        tiles.add(new Object[]{"🔑", t("Passwords"), (Runnable) () -> unlockThen(this::showPasswords)});
+        tiles.add(new Object[]{"⬇️", t("Downloads"), (Runnable) () -> startActivity(new Intent(DownloadManager.ACTION_VIEW_DOWNLOADS))});
+        if (web) {
+            tiles.add(new Object[]{"📖", t("Reader view"), (Runnable) this::reader});
+            tiles.add(new Object[]{"🔍", t("Find in page"), (Runnable) () -> { findBar.setVisibility(View.VISIBLE); findText.requestFocus(); cur.wv.setFindListener((a, n, done) -> findCount.setText(n == 0 ? "0" : (a + 1) + "/" + n)); }});
+            tiles.add(new Object[]{"🌐", t("Translate"), (Runnable) this::translate});
+            tiles.add(new Object[]{"🖨️", t("Print / PDF"), (Runnable) this::print});
+            tiles.add(new Object[]{"📱", t("Add to home screen"), (Runnable) this::addToHome});
+            if (vault.signedIn() && !cur.priv) tiles.add(new Object[]{"📲", t("Send to device"), (Runnable) this::sendToDevice});
+        }
+        if (vault.signedIn()) tiles.add(new Object[]{"💻", t("Other devices"), (Runnable) this::showRemoteTabs});
+        tiles.add(new Object[]{"☁️", vault.signedIn() ? vault.user : t("Sign in"), (Runnable) this::showAccount});
+        tiles.add(new Object[]{"⚙️", t("Settings"), (Runnable) this::showSettings});
+        LinearLayout row = null;
+        for (int i = 0; i < tiles.size(); i++) {
+            if (i % 4 == 0) { row = new LinearLayout(this); row.setPadding(0, dp(8), 0, 0); box.addView(row); }
+            Object[] tl = tiles.get(i); final Runnable run = (Runnable) tl[2];
+            row.addView(tile((String) tl[0], (String) tl[1], v -> { d.dismiss(); run.run(); }), new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+        }
+        for (int k = tiles.size() % 4; k != 0 && k < 4; k++) row.addView(new View(this), new LinearLayout.LayoutParams(0, 1, 1));
+        d.setContentView(box);
+        Window w = d.getWindow();
+        if (w != null) {
+            w.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
+            w.setGravity(Gravity.BOTTOM);
+            w.setLayout(Math.min(getResources().getDisplayMetrics().widthPixels, dp(560)), ViewGroup.LayoutParams.WRAP_CONTENT);
+            w.setWindowAnimations(android.R.style.Animation_InputMethod);
+        }
+        d.show();
+    }
+
+    private View tile(String emoji, String label, View.OnClickListener l) {
+        LinearLayout v = new LinearLayout(this); v.setOrientation(LinearLayout.VERTICAL); v.setGravity(Gravity.CENTER_HORIZONTAL); v.setPadding(dp(2), dp(4), dp(2), dp(4));
+        TextView e = new TextView(this); e.setText(emoji); e.setTextSize(22); e.setGravity(Gravity.CENTER);
+        GradientDrawable c = new GradientDrawable(); c.setShape(GradientDrawable.OVAL); c.setColor(soft()); e.setBackground(c);
+        v.addView(e, new LinearLayout.LayoutParams(dp(54), dp(54)));
+        TextView n = new TextView(this); n.setText(label); n.setTextSize(11.5f); n.setTextColor(fg()); n.setGravity(Gravity.CENTER); n.setMaxLines(2); n.setEllipsize(TextUtils.TruncateAt.END); n.setPadding(0, dp(5), 0, 0);
+        v.addView(n);
+        android.util.TypedValue tv = new android.util.TypedValue();
+        if (getTheme().resolveAttribute(android.R.attr.selectableItemBackgroundBorderless, tv, true)) v.setBackgroundResource(tv.resourceId);
+        v.setOnClickListener(l);
+        return v;
+    }
+    private TextView chip(String text, View.OnClickListener l) {
+        TextView c = new TextView(this); c.setText(text); c.setTextSize(13); c.setTextColor(fg()); c.setPadding(dp(14), dp(8), dp(14), dp(8));
+        GradientDrawable g = new GradientDrawable(); g.setColor(soft()); g.setCornerRadius(dp(18)); c.setBackground(g);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT); lp.setMarginEnd(dp(8)); c.setLayoutParams(lp);
+        if (l != null) c.setOnClickListener(l);
+        return c;
+    }
+    private void zoomText(int delta) {
+        int z = Math.max(70, Math.min(200, prefs.getInt("textZoom", 100) + delta));
+        prefs.edit().putInt("textZoom", z).apply();
+        for (Tab x : tabs) x.wv.getSettings().setTextZoom(z);
+        toast(t("Text size") + ": " + z + "%");
+    }
+    private void translate() {
+        try { cur.wv.loadUrl("https://translate.google.com/translate?sl=auto&tl=" + (T.hebrew ? "iw" : "en") + "&u=" + URLEncoder.encode(cur.url, "UTF-8")); } catch (Exception ignored) { }
+    }
+    private void print() {
+        android.print.PrintManager pm = (android.print.PrintManager) getSystemService(PRINT_SERVICE);
+        String name = TextUtils.isEmpty(cur.title) ? cur.host : cur.title;
+        if (pm != null) pm.print(name, cur.wv.createPrintDocumentAdapter(name), null);
+    }
+
+    // ------------------------------------------------------------------ menu (old popup, kept for keyboards with a Menu key)
+    @Override public boolean onKeyUp(int code, KeyEvent e) { if (code == KeyEvent.KEYCODE_MENU) { showSheet(); return true; } return super.onKeyUp(code, e); }
     private void showMenu(View anchor) {
         PopupMenu pm = new PopupMenu(this, anchor);
         Menu m = pm.getMenu();
@@ -1403,7 +1611,7 @@ public class MainActivity extends Activity {
         super.onBackPressed();
     }
 
-    @Override protected void onPause() { super.onPause(); saveTabs(); CookieManager.getInstance().flush(); if (cur != null) cur.wv.onPause(); syncSoon(0); }
+    @Override protected void onPause() { super.onPause(); prefs.edit().putLong("totalBlocked", totalBlocked.get()).apply(); saveTabs(); CookieManager.getInstance().flush(); if (cur != null) cur.wv.onPause(); syncSoon(0); }
     @Override protected void onResume() { super.onResume(); if (cur != null) cur.wv.onResume(); if (vault != null && vault.signedIn() && System.currentTimeMillis() - vault.last > 60_000) syncSoon(800); }
     @Override protected void onDestroy() { ui.removeCallbacksAndMessages(null); for (Tab x : tabs) x.wv.destroy(); super.onDestroy(); }
 
