@@ -1,3 +1,27 @@
+# NoamBrowser 3.4 📱💻 Your phone and your computer, together
+
+## 🤖 Claude in the sidebar
+Claude is now in the sidebar, next to ChatGPT. Click it and Claude opens beside the page you're reading. Sign in once and you stay signed in. It's added for everyone, including people who changed their sidebar. Right-click it to remove it.
+
+## 📲 Tabs across devices (new)
+- **Menu → Tabs on your other devices** shows the tabs open on your phone and your other computers. Click one to open it here.
+- **Right-click a tab → Send to device** sends it to your phone or another computer, where it opens the next time that device syncs. It works the other way too: send a tab from your phone to your computer.
+- Works through your NoamAccount and is encrypted like the rest of your synced data.
+
+## 📱 NoamBrowser for Android: big upgrade
+- **Sync with your NoamAccount.** Sign in on your phone to get your bookmarks (with all their folders), history and passwords from your computer, and the other way round. Everything is encrypted on your phone before it's uploaded, so only you can read it.
+- **Password manager.** When you log in to a site, NoamBrowser offers to save the password, and next time it offers to fill it in. Your saved passwords are behind your phone's lock screen, and the encryption key is kept in your phone's secure chip.
+- **Tab grid.** Tap the tab counter to see all your tabs as pictures. Tap one to switch, or ✕ to close it.
+- **Real private tabs.** Private tabs now have their own separate logins and cookies, and they're wiped when you close the last private tab.
+- **Dark mode for websites,** following your phone or set by hand.
+- **Hebrew** 🇮🇱: the whole app is in Hebrew when your phone is, or pick it in Settings.
+- **Reader view** 📖 shows just the article in big, clean text.
+- **Suggestions** from your bookmarks and history as you type in the address bar.
+- **Pull down to reload.**
+- **Add to home screen:** put any site on your home screen like an app.
+- **In-app updates:** NoamBrowser tells you when there's a new version and installs it in one tap.
+- **Text size** setting, and a nicer start page with your favourite sites.
+
 # NoamBrowser 3.3.3 🍎 One-click updates on Mac
 
 - **Macs now update themselves**, like Windows. NoamBrowser downloads the new version in the background and checks it isn't damaged. When it's ready, click **Restart to update** in Settings → About. It swaps in the new version and opens again with your tabs.
