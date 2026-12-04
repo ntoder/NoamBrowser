@@ -124,12 +124,28 @@ function renderRail() {
   $('#rail-add').onclick = addWebPanel;
   updateNotesDot();
 }
+// the + button: pick a popular app, or type any address
+const PANEL_APPS = [
+  ['Claude', 'https://claude.ai/'], ['ChatGPT', 'https://chatgpt.com/'], ['Gemini', 'https://gemini.google.com/'], ['Perplexity', 'https://www.perplexity.ai/'],
+  ['WhatsApp', 'https://web.whatsapp.com/'], ['Telegram', 'https://web.telegram.org/'], ['Gmail', 'https://mail.google.com/'], ['Google Calendar', 'https://calendar.google.com/'],
+  ['Google Keep', 'https://keep.google.com/'], ['Google Translate', 'https://translate.google.com/'], ['YouTube Music', 'https://music.youtube.com/'], ['Spotify', 'https://open.spotify.com/'],
+  ['Outlook', 'https://outlook.live.com/'], ['Notion', 'https://www.notion.so/'], ['Todoist', 'https://app.todoist.com/'], ['Wikipedia', 'https://en.m.wikipedia.org/'],
+];
 async function addWebPanel() {
-  let url = await askText('Add a web panel — type an address', 'https://', 'e.g. https://calendar.google.com'); if (!url) return;
-  if (!/^https?:\/\//.test(url)) url = 'https://' + url;
-  let host; try { host = new URL(url).hostname; } catch { toast('That address doesn’t look right'); return; }
-  const name = host.replace(/^www\./, '').split('.')[0];
-  const p = { id: 'p' + Date.now().toString(36), kind: 'web', name: name.charAt(0).toUpperCase() + name.slice(1), url };
+  const have = new Set(panels().filter((p) => p.kind === 'web').map((p) => hostOf(p.url)));
+  const items = PANEL_APPS.map(([name, url], i) => ({ id: 'app' + i, label: (have.has(hostOf(url)) ? '✓ ' : '') + name, enabled: !have.has(hostOf(url)) }));
+  items.push({ type: 'separator' }, { id: 'other', label: 'Other website…' });
+  const r = $('#rail-add').getBoundingClientRect();
+  const pick = await popup(items, r.left - 200, r.top);
+  if (!pick) return;
+  let url, name;
+  if (pick === 'other') {
+    url = await askText('Add a web panel — type an address', 'https://', 'e.g. https://calendar.google.com'); if (!url) return;
+    if (!/^https?:\/\//.test(url)) url = 'https://' + url;
+    let host; try { host = new URL(url).hostname; } catch { toast('That address doesn’t look right'); return; }
+    name = host.replace(/^www\./, '').split('.')[0]; name = name.charAt(0).toUpperCase() + name.slice(1);
+  } else { [name, url] = PANEL_APPS[+pick.slice(3)]; }
+  const p = { id: 'p' + Date.now().toString(36), kind: 'web', name, url };
   await nb.invoke('settings:set', { sidePanel: { panels: [...panels(), p] } });
   openSide(p.id);
 }

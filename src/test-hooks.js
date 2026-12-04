@@ -690,6 +690,17 @@ fetch('/player').then(r=>r.text()).then(t=>{window.r3=Object.keys(JSON.parse(t))
     })();
     return;
   }
+  if (process.env.NOAM_TEST_WHATSNEW) {
+    const win = [...windows][0]; const js = (c) => win.webContents.executeJavaScript(c);
+    (async () => {
+      await sleep(3500); win.show();
+      await js(`newTab({ url: 'noam://whatsnew/' })`); await sleep(2500);
+      fs.writeFileSync(path.join(OUT, 'whatsnew.png'), (await win.webContents.capturePage()).toPNG());
+      log('RESULT panels', await js(`JSON.stringify(PANEL_APPS.length)`));
+      log('DONE'); setTimeout(() => app.quit(), 500);
+    })();
+    return;
+  }
   if (process.env.NOAM_TEST_DEVTABS) {
     // tabs across devices: this computer + a pretend phone that uses the Android vault format
     const win = [...windows][0]; const ui = win.webContents; const js = (c) => ui.executeJavaScript(c);
