@@ -177,6 +177,15 @@ public final class T {
         he("Mark as read", "סימון כנקרא");
         he("Mark as unread", "סימון כלא נקרא");
         he("QR code", "קוד QR");
+        he("VPN", "VPN");
+        he("VPN on", "ה-VPN פועל");
+        he("VPN off", "ה-VPN כבוי");
+        he("Connecting the VPN…", "מתחבר ל-VPN…");
+        he("The VPN couldn’t connect.", "לא ניתן היה להתחבר ל-VPN.");
+        he("The VPN needs your OK to connect.", "ה-VPN צריך את האישור שלך כדי להתחבר.");
+        he("Turn on", "הפעלה");
+        he("Turn off", "כיבוי");
+        he("The VPN hides your real location and IP address from the sites you visit, and encrypts your traffic on public Wi-Fi. It uses Cloudflare WARP, it’s free, and it only covers NoamBrowser, not your other apps.", "ה-VPN מסתיר את המיקום וכתובת ה-IP האמיתיים שלך מהאתרים שבהם אתה מבקר, ומצפין את התעבורה ברשתות Wi-Fi ציבוריות. הוא משתמש ב-Cloudflare WARP, הוא חינמי, והוא חל רק על NoamBrowser ולא על שאר האפליקציות.");
         he("Read aloud", "הקראה");
         he("Reading aloud…", "מקריא…");
         he("Stop", "עצירה");

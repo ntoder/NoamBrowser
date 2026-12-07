@@ -120,6 +120,8 @@ public class MainActivity extends Activity {
     private SharedPreferences prefs;
     private Data data;
     private Vault vault;
+    private Vpn vpn;
+    private TextView vpnBadge;
     private final Handler ui = new Handler(Looper.getMainLooper());
     private static final HashSet<String> BLOCK = new HashSet<>();
     private static volatile boolean blockLoaded = false;
@@ -150,7 +152,7 @@ public class MainActivity extends Activity {
     private Runnable afterUnlock, afterLockFail;
     private boolean locking = false;
 
-    private static final int REQ_FILE = 1, REQ_MEDIA = 2, REQ_GEO = 3, REQ_STORAGE = 4, REQ_UNLOCK = 5, REQ_VOICE = 6;
+    private static final int REQ_FILE = 1, REQ_MEDIA = 2, REQ_GEO = 3, REQ_STORAGE = 4, REQ_UNLOCK = 5, REQ_VOICE = 6, REQ_VPN = 7;
     private static final String START = "about:blank#noam-start";
     private static final String ACCENT = "#6B4EFF";
     private static final String PRIVATE_PROFILE = "noam-private";
@@ -184,6 +186,12 @@ public class MainActivity extends Activity {
         T.setLanguage(prefs.getString("lang", "auto"));
         data = new Data(this);
         vault = new Vault(prefs, data);
+        vpn = new Vpn(this, prefs);
+        vpn.listener = (st, det) -> ui.post(() -> {
+            updateVpnBadge();
+            if (st.equals("on")) toast("🛡 " + t("VPN on") + " · " + det.replace("Protected by WARP · ", ""));
+            else if (st.equals("error")) new AlertDialog.Builder(this).setTitle("🛡 VPN").setMessage(t("The VPN couldn’t connect.") + "\n\n" + det).setPositiveButton(t("OK"), null).show();
+        });
         migrateOld();
         profilesOk = WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE);
         if (profilesOk) { try { ProfileStore.getInstance().deleteProfile(PRIVATE_PROFILE); } catch (Exception ignored) { } } // private logins never outlive the app
@@ -208,6 +216,7 @@ public class MainActivity extends Activity {
         else if (cur == null && !tabs.isEmpty()) show(tabs.get(tabs.size() - 1));
 
         if (vault.signedIn()) syncSoon(1500);
+        if (prefs.getBoolean("vpnOn", false) && android.net.VpnService.prepare(this) == null) new Thread(vpn::connect).start(); // reconnect if it was on
         ui.postDelayed(periodic, 5 * 60_000);
         if (System.currentTimeMillis() - prefs.getLong("updateChecked", 0) > 24 * 3600_000L) ui.postDelayed(() -> checkUpdate(false), 4000);
     }
@@ -286,6 +295,13 @@ public class MainActivity extends Activity {
         micBtn = icon(R.drawable.ic_mic, 22); micBtn.setVisibility(View.GONE);
         micBtn.setOnClickListener(v -> voiceSearch());
         pillBox.addView(micBtn, new LinearLayout.LayoutParams(dp(40), dp(44)));
+        vpnBadge = new TextView(this);
+        vpnBadge.setText("VPN"); vpnBadge.setTextSize(11); vpnBadge.setTypeface(Typeface.DEFAULT_BOLD); vpnBadge.setTextColor(Color.WHITE);
+        GradientDrawable vb = new GradientDrawable(); vb.setColor(Color.parseColor(ACCENT)); vb.setCornerRadius(dp(10)); vpnBadge.setBackground(vb);
+        vpnBadge.setPadding(dp(7), dp(3), dp(7), dp(3)); vpnBadge.setVisibility(View.GONE);
+        vpnBadge.setOnClickListener(v -> vpnSheet());
+        LinearLayout.LayoutParams vlp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT); vlp.setMarginEnd(dp(6));
+        pillBox.addView(vpnBadge, vlp);
         shieldChip = new TextView(this);
         shieldChip.setTextSize(12); shieldChip.setTypeface(Typeface.DEFAULT_BOLD); shieldChip.setGravity(Gravity.CENTER);
         shieldChip.setTextColor(Color.parseColor("#1F9D55"));
@@ -1158,6 +1174,13 @@ public class MainActivity extends Activity {
             chips.addView(chip((darkUi ? "✓ " : "") + "🌙 " + t("Dark mode"), v -> { d.dismiss(); prefs.edit().putString("dark", darkUi ? "off" : "on").apply(); saveTabs(); recreate(); }));
             hs.addView(chips); box.addView(hs);
         }
+        HorizontalScrollView hs2 = new HorizontalScrollView(this); hs2.setHorizontalScrollBarEnabled(false);
+        LinearLayout chips2 = new LinearLayout(this); chips2.setPadding(0, dp(8), 0, 0);
+        boolean vOn = vpn.state.equals("on");
+        TextView vchip = chip((vOn ? "✓ " : "") + "🛡 VPN" + (vOn ? " · " + t("On") : ""), v -> { d.dismiss(); vpnSheet(); });
+        if (vOn) { GradientDrawable g = new GradientDrawable(); g.setColor(Color.parseColor(ACCENT)); g.setCornerRadius(dp(18)); vchip.setBackground(g); vchip.setTextColor(Color.WHITE); }
+        chips2.addView(vchip);
+        hs2.addView(chips2); box.addView(hs2);
         List<Object[]> tiles = new ArrayList<>();
         tiles.add(new Object[]{"➕", t("New tab"), (Runnable) () -> newTab(null, false, true)});
         tiles.add(new Object[]{"🕶", t("Private tab"), (Runnable) () -> newTab(null, true, true)});
@@ -1269,6 +1292,30 @@ public class MainActivity extends Activity {
                 .setPositiveButton(t("Save"), (d, w) -> { data.setNote(site, in.getText().toString()); syncSoon(3000); updateChrome(); })
                 .setNeutralButton(t("Delete"), (d, w) -> { data.setNote(site, ""); syncSoon(3000); })
                 .setNegativeButton(t("Cancel"), null).show();
+    }
+
+    // ------------------------------------------------------------------ the built-in VPN (Cloudflare WARP, only for NoamBrowser)
+    private void updateVpnBadge() {
+        if (vpnBadge == null) return;
+        boolean on = vpn.state.equals("on"), busy = vpn.state.equals("connecting");
+        vpnBadge.setVisibility(on || busy ? View.VISIBLE : View.GONE);
+        vpnBadge.setText(busy ? "VPN…" : "VPN");
+        vpnBadge.setAlpha(busy ? .6f : 1f);
+    }
+    private void toggleVpn() {
+        if (vpn.state.equals("on") || vpn.state.equals("connecting")) { new Thread(vpn::disconnect).start(); toast("🛡 " + t("VPN off")); return; }
+        Intent ask = android.net.VpnService.prepare(this);
+        if (ask != null) { try { startActivityForResult(ask, REQ_VPN); } catch (Exception e) { toast(t("The VPN couldn’t connect.")); } return; }
+        toast("🛡 " + t("Connecting the VPN…")); updateVpnBadge();
+        new Thread(vpn::connect).start();
+        ui.postDelayed(this::updateVpnBadge, 200);
+    }
+    private void vpnSheet() {
+        boolean on = vpn.state.equals("on");
+        new AlertDialog.Builder(this).setTitle("🛡 " + t("VPN") + (on ? " · " + t("On") : ""))
+                .setMessage((on ? vpn.detail + "\n\n" : "") + t("The VPN hides your real location and IP address from the sites you visit, and encrypts your traffic on public Wi-Fi. It uses Cloudflare WARP, it’s free, and it only covers NoamBrowser, not your other apps."))
+                .setPositiveButton(t(on ? "Turn off" : "Turn on"), (d, w) -> toggleVpn())
+                .setNegativeButton(t("Close"), null).show();
     }
 
     private void tabsMenu() {
@@ -1941,6 +1988,7 @@ public class MainActivity extends Activity {
     protected void onActivityResult(int code, int result, Intent d) {
         super.onActivityResult(code, result, d);
         if (code == REQ_FILE && fileCallback != null) { fileCallback.onReceiveValue(WebChromeClient.FileChooserParams.parseResult(result, d)); fileCallback = null; }
+        if (code == REQ_VPN) { if (result == RESULT_OK) { toast("🛡 " + t("Connecting the VPN…")); new Thread(vpn::connect).start(); ui.postDelayed(this::updateVpnBadge, 200); } else toast(t("The VPN needs your OK to connect.")); }
         if (code == REQ_VOICE && result == RESULT_OK && d != null) {
             java.util.ArrayList<String> said = d.getStringArrayListExtra(android.speech.RecognizerIntent.EXTRA_RESULTS);
             if (said != null && !said.isEmpty()) { address.setText(said.get(0)); go(said.get(0)); }
@@ -2001,6 +2049,8 @@ public class MainActivity extends Activity {
                     case "TODOS": showTodos(); break;
                     case "SEARCH": if (cur == null || !isStart(cur)) newTab(null, false, true); else focusAddress(); break;
                     case "VOICE": voiceSearch(); break;
+                    case "VPN": vpnSheet(); break;
+                    case "VPN_ON": if (!vpn.state.equals("on")) toggleVpn(); break;
                 }
             });
             return what.equals("NEW_TAB") || what.equals("PRIVATE_TAB") || what.equals("SEARCH");

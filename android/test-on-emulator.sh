@@ -20,5 +20,9 @@ tap 900 955 3; tap 875 700 3; alive tile-reading; adb shell input keyevent 4; sl
 adb shell input keyevent 82; sleep 2; alive menukey; adb shell input keyevent 4; sleep 1
 tap 700 955 1; adb shell input swipe $((W*7/10)) $((H*955/1000)) $((W*7/10)) $((H*955/1000)) 900; sleep 2; alive longpress-tabs; adb shell input keyevent 4
 adb shell am start -a android.intent.action.VIEW -d "https://m.youtube.com/" com.noamtoder.browser; sleep 12; alive youtube
+adb shell appops set com.noamtoder.browser ACTIVATE_VPN allow
+adb shell am start -n com.noamtoder.browser/.MainActivity -a com.noamtoder.browser.VPN_ON; sleep 25; alive vpn
+echo "VPN-LOG: $(adb logcat -d -s NoamVPN | tail -4 | tr '\n' '|')"
+adb shell am start -a android.intent.action.VIEW -d "https://www.cloudflare.com/cdn-cgi/trace" com.noamtoder.browser; sleep 6; alive vpn-page
 echo "=== crash log ==="; adb logcat -d -b crash | tail -60
 exit 0
