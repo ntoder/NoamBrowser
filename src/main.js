@@ -549,6 +549,13 @@ function statsSummary() {
   const today = s.days[new Date().toISOString().slice(0, 10)] || 0;
   return { total: s.totalBlocked, bytes: s.bytesSaved, since: s.since, week, today, days: s.days };
 }
+// noam://privacy — the privacy report
+pageHandle('stats:report', () => {
+  const s = stats.get(); const sum = statsSummary();
+  const top = Object.entries(s.trackers || {}).sort((a, b) => b[1] - a[1]).slice(0, 12).map(([site, n]) => ({ site, n }));
+  const sites = Object.keys(s.trackers || {}).length;
+  return { ...sum, top, sites };
+});
 
 function applyThemeToWindows() {
   nativeTheme.themeSource = settings.get('theme');
@@ -933,6 +940,7 @@ function appMenu(sender, wcId, x, y) {
     { label: 'Account 👤', click: () => send('tab:open', { url: 'noam://account/' }) },
     { label: 'Tabs on your other devices 📲', click: () => send('shortcut', { key: 'remotetabs' }) },
     { label: 'My devices 💻📱', click: () => send('tab:open', { url: 'noam://devices/' }) },
+    { label: 'Privacy report 📊', click: () => send('tab:open', { url: 'noam://privacy/' }) },
     { label: 'Extensions 🧩', click: () => send('tab:open', { url: 'noam://extensions/' }) },
     { label: 'Highlights 🖍️', click: () => send('tab:open', { url: 'noam://highlights/' }) },
     { label: 'Search tabs…', accelerator: 'CmdOrCtrl+Shift+A', click: () => send('shortcut', { key: 'tabsearch' }) },

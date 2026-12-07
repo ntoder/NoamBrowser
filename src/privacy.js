@@ -158,6 +158,9 @@ class Shields {
     const day = new Date().toISOString().slice(0, 10);
     s.days[day] = (s.days[day] || 0) + 1;
     const keys = Object.keys(s.days); if (keys.length > 60) delete s.days[keys.sort()[0]];
+    // who tried to track you most (for the privacy report)
+    const who = siteOf(url); if (who) { s.trackers = s.trackers || {}; s.trackers[who] = (s.trackers[who] || 0) + 1;
+      const names = Object.keys(s.trackers); if (names.length > 600) { names.sort((a, b) => s.trackers[a] - s.trackers[b]).slice(0, 200).forEach((n) => delete s.trackers[n]); } }
     this.stats.save();
     this.scheduleNotify(wcId);
   }

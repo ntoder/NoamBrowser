@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Privacy report</title><link rel="stylesheet" href="pages.css"><link rel="stylesheet" href="assets/themes.css">
+<style>
+  .page { max-width: 900px; }
+  .big { background: linear-gradient(135deg, #6B4EFF, #1F9D55); color: #fff; border-radius: 24px; padding: 30px; text-align: center; margin-top: 10px; }
+  .big b { display: block; font-size: 60px; letter-spacing: -2px; line-height: 1.1; }
+  .big span { opacity: .92; font-size: 16px; }
+  .kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 12px; margin: 14px 0; }
+  .k { background: var(--surface); border: 1px solid var(--line); border-radius: 18px; padding: 18px; text-align: center; }
+  .k b { display: block; font-size: 26px; } .k span { color: var(--muted); font-size: 13px; }
+  h2 { font-size: 18px; margin: 26px 2px 10px; }
+  .chart { display: flex; gap: 10px; align-items: flex-end; height: 190px; background: var(--surface); border: 1px solid var(--line); border-radius: 18px; padding: 18px; }
+  .c { flex: 1; display: flex; flex-direction: column; align-items: center; height: 100%; justify-content: flex-end; gap: 6px; }
+  .c i { width: 100%; max-width: 60px; background: var(--accent); border-radius: 8px 8px 3px 3px; min-height: 3px; }
+  .c small { color: var(--muted); font-size: 12px; } .c em { font-style: normal; font-size: 12px; font-weight: 700; }
+  .r { display: grid; grid-template-columns: 220px 1fr 70px; gap: 14px; align-items: center; background: var(--surface); border: 1px solid var(--line); border-radius: 14px; padding: 11px 16px; margin: 7px 0; }
+  .r span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; } .r i { height: 10px; border-radius: 5px; background: #1F9D55; display: block; } .r b { text-align: end; }
+  .note2 { color: var(--muted); font-size: 13px; margin-top: 18px; }
+</style></head>
+<body>
+<div class="page">
+  <div class="page-head"><h1>📊 Privacy report</h1></div>
+  <div id="view"></div>
+</div>
+<script src="assets/apply-theme.js"></script>
+<script src="common.js"></script>
+<script src="privacy.js"></script>
+</body>
+</html>

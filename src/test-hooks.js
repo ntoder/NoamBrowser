@@ -697,6 +697,9 @@ fetch('/player').then(r=>r.text()).then(t=>{window.r3=Object.keys(JSON.parse(t))
       await js(`newTab({ url: 'noam://whatsnew/' })`); await sleep(2500);
       fs.writeFileSync(path.join(OUT, 'whatsnew.png'), (await win.webContents.capturePage()).toPNG());
       log('RESULT panels', await js(`JSON.stringify(PANEL_APPS.length)`));
+      await js(`newTab({ url: 'https://example.com/' })`); await sleep(3000);
+      await js(`newTab({ url: 'noam://privacy/' })`); await sleep(2500);
+      fs.writeFileSync(path.join(OUT, 'privacy.png'), (await win.webContents.capturePage()).toPNG());
       log('DONE'); setTimeout(() => app.quit(), 500);
     })();
     return;

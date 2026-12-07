@@ -1,6 +1,7 @@
 # NoamBrowser 3.5 ✅ Your to-dos, notes and links everywhere
 
 ## 📱 Android
+- **Built-in VPN** 🛡: one tap and NoamBrowser's traffic goes through Cloudflare WARP, the same free VPN as on your computer. It hides your real location and IP address from websites and encrypts your traffic on public Wi-Fi. It covers only NoamBrowser, not your other apps. Turn it on from the menu, the "VPN" badge, or the new **VPN tile** in Quick Settings.
 - **To-dos ✅ and site notes 📝 that sync** with your computer. Add a to-do on your phone and it's on your computer, or the other way round. When you visit a site you wrote a note about, NoamBrowser shows it.
 - **Home-screen search widget:** a search bar on your home screen, with a 🎤 microphone for voice search.
 - **App shortcuts:** long-press the NoamBrowser icon for New tab, Private tab, Reading list or To-dos.
@@ -22,6 +23,7 @@
 
 ## 💻 Desktop
 - **Right-click a link → 📲 Send link to device** sends it straight to your phone or another computer.
+- **Privacy report** 📊 (Menu → Privacy report): how many ads and trackers were blocked, today and this week, a 7-day chart, who tried to track you most, and about how much time and data you saved. Everything is counted on your computer only.
 - **My devices** page (Menu → My devices): all your computers and phones, the tabs open on each, and a box to send any link to any device.
 - **Get it on your phone:** scan the QR code on the What's new or My devices page to download NoamBrowser for Android. noamtoder.com/get/noambrowser now picks the Android app automatically on phones.
 
