@@ -113,7 +113,7 @@ public class MainActivity extends Activity {
     static class Tab {
         long used = System.currentTimeMillis();
         WebView wv; boolean priv; String title = ""; String url = ""; int blocked = 0; boolean desktop = false;
-        Bitmap thumb, icon; boolean loginOffered = false; String lastCaptured = ""; volatile String host = ""; String generated;
+        Bitmap thumb, icon; boolean loginOffered = false; String lastCaptured = ""; volatile String host = ""; String generated; volatile boolean playing;
     }
     private final List<Tab> tabs = new ArrayList<>();
     private Tab cur;
@@ -147,7 +147,8 @@ public class MainActivity extends Activity {
     private PermissionRequest pendingPerm;
     private GeolocationPermissions.Callback pendingGeo;
     private String pendingGeoOrigin;
-    private Runnable afterUnlock;
+    private Runnable afterUnlock, afterLockFail;
+    private boolean locking = false;
 
     private static final int REQ_FILE = 1, REQ_MEDIA = 2, REQ_GEO = 3, REQ_STORAGE = 4, REQ_UNLOCK = 5, REQ_VOICE = 6;
     private static final String START = "about:blank#noam-start";
@@ -600,6 +601,9 @@ public class MainActivity extends Activity {
         if (tb.priv) { s.setCacheMode(WebSettings.LOAD_NO_CACHE); s.setSaveFormData(false); }
         CookieManager.getInstance().setAcceptThirdPartyCookies(wv, !prefs.getBoolean("block3p", true));
         wv.addJavascriptInterface(new PwBridge(tb), "NoamPw");
+        if (prefs.getBoolean("youtube", true) && ytJs() != null && WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) {
+            try { WebViewCompat.addDocumentStartJavaScript(wv, ytJs(), new HashSet<>(java.util.Arrays.asList("https://*.youtube.com", "https://youtube.com"))); } catch (Exception ignored) { }
+        }
 
         wv.setWebViewClient(new WebViewClient() {
             @Override public WebResourceResponse shouldInterceptRequest(WebView view, WebResourceRequest req) {
@@ -737,6 +741,8 @@ public class MainActivity extends Activity {
             + "document.addEventListener('keydown',function(e){if(e.key=='Enter'&&e.target&&e.target.type=='password')grab()},true);"
             + "window.addEventListener('pagehide',grab);"
             + "function newPw(){var a=[].filter.call(document.querySelectorAll('input[type=password]'),vis);return a.length&&(a.some(function(e){return /new-password/.test(e.autocomplete)})||a.length>=2&&!a[0].value)}"
+            + "function med(){var p=[].some.call(document.querySelectorAll('video,audio'),function(m){return !m.paused&&!m.ended});try{NoamPw.media(p)}catch(x){}}"
+            + "['play','playing','pause','ended'].forEach(function(t){document.addEventListener(t,med,true)});"
             + "var asked=0;document.addEventListener('focusin',function(e){if(!asked&&e.target&&e.target.type=='password'&&newPw()){asked=1;try{NoamPw.newPassword()}catch(x){}}},true);"
             + "var n=0;(function look(){if([].some.call(document.querySelectorAll('input[type=password]'),vis)){try{NoamPw.hasLogin()}catch(e){}return}if(++n<15)setTimeout(look,1000)})();"
             + "})();";
@@ -767,6 +773,7 @@ public class MainActivity extends Activity {
         final Tab tb;
         PwBridge(Tab tb) { this.tb = tb; }
         @JavascriptInterface public void hasLogin() { runOnUiThread(() -> offerFill(tb)); }
+        @JavascriptInterface public void media(boolean playing) { tb.playing = playing; }
         @JavascriptInterface public void newPassword() { runOnUiThread(() -> offerGenerate(tb)); }
         @JavascriptInterface public void captured(String user, String pass) {
             if (pass == null || pass.isEmpty() || pass.length() > 512) return;
@@ -873,15 +880,41 @@ public class MainActivity extends Activity {
             JSONObject h = data.history.optJSONObject(i); String u = h.optString("url"), ti = h.optString("title");
             if ((u.toLowerCase(Locale.ROOT).replaceFirst("^https?://(www\\.)?", "").startsWith(q) || ti.toLowerCase(Locale.ROOT).contains(q)) && seen.add(u)) rows.add(new String[]{"🕘 " + ti, u});
         }
+        final String asked = q;
+        if (q.length() >= 2 && prefs.getBoolean("suggest", true) && (cur == null || !cur.priv)) {
+            suggestQ = q;
+            ui.removeCallbacks(suggestR);
+            suggestR = () -> new Thread(() -> {
+                List<String> got = new ArrayList<>();
+                try {
+                    HttpURLConnection h = (HttpURLConnection) new URL("https://duckduckgo.com/ac/?type=list&q=" + URLEncoder.encode(asked, "UTF-8")).openConnection();
+                    h.setConnectTimeout(4000); h.setReadTimeout(4000);
+                    StringBuilder sb = new StringBuilder();
+                    try (BufferedReader r = new BufferedReader(new InputStreamReader(h.getInputStream(), "UTF-8"))) { String l; while ((l = r.readLine()) != null) sb.append(l); }
+                    JSONArray a = new JSONArray(sb.toString()).optJSONArray(1);
+                    for (int i = 0; a != null && i < a.length() && got.size() < 5; i++) got.add(a.getString(i));
+                } catch (Exception ignored) { }
+                ui.post(() -> {
+                    if (!asked.equals(suggestQ) || !address.hasFocus() || got.isEmpty()) return;
+                    for (String g : got) rows.add(new String[]{"🔍 " + g, searchUrl(g)});
+                    showSuggest(rows);
+                });
+            }).start();
+            ui.postDelayed(suggestR, 180);
+        }
         if (rows.isEmpty()) { if (suggest != null) suggest.dismiss(); return; }
-        List<String> labels = new ArrayList<>(); for (String[] r : rows) labels.add(r[0] + "\n" + r[1]);
+        showSuggest(rows);
+    }
+    private String suggestQ = ""; private Runnable suggestR = () -> { };
+    private void showSuggest(final List<String[]> rows) {
+        List<String> labels = new ArrayList<>(); for (String[] r : rows) labels.add(r[0].startsWith("🔍") ? r[0] : r[0] + "\n" + r[1]);
         if (suggest == null) { suggest = new ListPopupWindow(this); suggest.setAnchorView(address); suggest.setModal(false); suggest.setInputMethodMode(ListPopupWindow.INPUT_METHOD_NEEDED); }
         suggest.setAdapter(new ArrayAdapter<String>(this, android.R.layout.simple_list_item_1, labels) {
             @Override public View getView(int pos, View cv, ViewGroup parent) {
                 TextView tv = (TextView) super.getView(pos, cv, parent); tv.setTextSize(13); tv.setMaxLines(2); tv.setEllipsize(TextUtils.TruncateAt.END); return tv;
             }
         });
-        suggest.setOnItemClickListener((p, v, pos, id) -> { address.setText(rows.get(pos)[1]); go(rows.get(pos)[1]); });
+        suggest.setOnItemClickListener((p, v, pos, id) -> { String u = rows.get(pos)[1]; if (!rows.get(pos)[0].startsWith("🔍")) address.setText(u); go(u); });
         suggest.setWidth(address.getWidth());
         suggest.show();
     }
@@ -949,6 +982,12 @@ public class MainActivity extends Activity {
     }
 
     // ------------------------------------------------------------------ privacy report
+    private static String ytCode;
+    private String ytJs() {
+        if (ytCode == null) { try (java.io.InputStream in = getAssets().open("youtube.js")) { ytCode = new String(readFully(in), "UTF-8"); } catch (Exception e) { ytCode = ""; } }
+        return ytCode.isEmpty() ? null : ytCode;
+    }
+
     private static String today() { return new java.text.SimpleDateFormat("yyyy-MM-dd", Locale.US).format(new java.util.Date()); }
     private void countTracker(String host) {
         if (host == null) return;
@@ -1131,6 +1170,8 @@ public class MainActivity extends Activity {
         tiles.add(new Object[]{"✅", t("To-dos"), (Runnable) this::showTodos});
         if (web) {
             tiles.add(new Object[]{"📖", t("Reader view"), (Runnable) this::reader});
+            tiles.add(new Object[]{"🔊", t("Read aloud"), (Runnable) this::readAloud});
+            tiles.add(new Object[]{"📸", t("Screenshot"), (Runnable) this::screenshot});
             tiles.add(new Object[]{"🔍", t("Find in page"), (Runnable) () -> { findBar.setVisibility(View.VISIBLE); findText.requestFocus(); cur.wv.setFindListener((a, n, done) -> findCount.setText(n == 0 ? "0" : (a + 1) + "/" + n)); }});
             tiles.add(new Object[]{"🌐", t("Translate"), (Runnable) this::translate});
             tiles.add(new Object[]{"🖨️", t("Print / PDF"), (Runnable) this::print});
@@ -1275,6 +1316,53 @@ public class MainActivity extends Activity {
     }
     private static byte[] readFully(java.io.InputStream in) throws Exception { java.io.ByteArrayOutputStream o = new java.io.ByteArrayOutputStream(); byte[] b = new byte[16384]; int n; while ((n = in.read(b)) > 0) o.write(b, 0, n); return o.toByteArray(); }
 
+    // read the article aloud with the phone's own voice (works in Hebrew too)
+    private android.speech.tts.TextToSpeech tts; private boolean ttsReady = false;
+    private static final String TEXT_JS = "(function(){var best=document.body,score=0;document.querySelectorAll('article,main,div,section').forEach(function(el){var s=0;el.querySelectorAll(':scope > p, :scope > div > p').forEach(function(p){s+=p.innerText.length});if(s>score){score=s;best=el}});var h=document.querySelector('h1');return ((h?h.innerText+'. ':'')+(score>300?[].map.call(best.querySelectorAll('p,h2,h3,li'),function(p){return p.innerText}).join('\\n'):document.body.innerText)).slice(0,60000)})()";
+    private void readAloud() {
+        if (tts != null && tts.isSpeaking()) { tts.stop(); hidePrompt(); return; }
+        final Tab tb = cur;
+        tb.wv.evaluateJavascript(TEXT_JS, res -> {
+            String text; try { text = (String) new org.json.JSONTokener(res).nextValue(); } catch (Exception e) { text = null; }
+            if (text == null || text.trim().length() < 20) { toast(t("There’s nothing to read on this page.")); return; }
+            final String body = text;
+            Runnable speak = () -> {
+                boolean he = body.matches("(?s).*[\\u0590-\\u05FF].*");
+                tts.setLanguage(he ? new Locale("iw", "IL") : Locale.getDefault());
+                int i = 0, n = 0;
+                while (i < body.length()) {
+                    int end = Math.min(body.length(), i + 3500); int cut = body.lastIndexOf('.', end); if (cut > i + 500 && end < body.length()) end = cut + 1;
+                    tts.speak(body.substring(i, end), n == 0 ? android.speech.tts.TextToSpeech.QUEUE_FLUSH : android.speech.tts.TextToSpeech.QUEUE_ADD, null, "noam" + n);
+                    i = end; n++;
+                }
+                prompt("🔊 " + t("Reading aloud…"), new String[]{t("Stop")}, new Runnable[]{() -> tts.stop()});
+                ui.removeCallbacks(hidePromptR);
+            };
+            if (tts != null && ttsReady) speak.run();
+            else tts = new android.speech.tts.TextToSpeech(this, st -> { ttsReady = st == android.speech.tts.TextToSpeech.SUCCESS; if (ttsReady) ui.post(speak); else toast(t("Read aloud isn’t available on this device.")); });
+        });
+    }
+
+    // a picture of the page, saved to your photos and ready to share
+    private void screenshot() {
+        if (Build.VERSION.SDK_INT < 29) { toast(t("Screenshots need Android 10 or newer.")); return; }
+        final Tab tb = cur; capture(tb, null);
+        int[] loc = new int[2]; tb.wv.getLocationInWindow(loc);
+        Bitmap b = Bitmap.createBitmap(tb.wv.getWidth(), tb.wv.getHeight(), Bitmap.Config.ARGB_8888);
+        android.view.PixelCopy.request(getWindow(), new android.graphics.Rect(loc[0], loc[1], loc[0] + tb.wv.getWidth(), loc[1] + tb.wv.getHeight()), b, res -> {
+            if (res != android.view.PixelCopy.SUCCESS) { toast(t("Couldn’t take the screenshot.")); return; }
+            try {
+                android.content.ContentValues cv = new android.content.ContentValues();
+                cv.put(android.provider.MediaStore.Images.Media.DISPLAY_NAME, "NoamBrowser-" + System.currentTimeMillis() + ".png");
+                cv.put(android.provider.MediaStore.Images.Media.MIME_TYPE, "image/png");
+                cv.put(android.provider.MediaStore.Images.Media.RELATIVE_PATH, Environment.DIRECTORY_PICTURES + "/NoamBrowser");
+                Uri u = getContentResolver().insert(android.provider.MediaStore.Images.Media.EXTERNAL_CONTENT_URI, cv);
+                try (java.io.OutputStream o = getContentResolver().openOutputStream(u)) { b.compress(Bitmap.CompressFormat.PNG, 100, o); }
+                prompt("📸 " + t("Screenshot saved to your photos"), new String[]{t("Share")}, new Runnable[]{() -> startActivity(Intent.createChooser(new Intent(Intent.ACTION_SEND).setType("image/png").putExtra(Intent.EXTRA_STREAM, u).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION), t("Share")))});
+            } catch (Exception e) { toast(t("Couldn’t take the screenshot.")); }
+        }, ui);
+    }
+
     private void zoomText(int delta) {
         int z = Math.max(70, Math.min(200, prefs.getInt("textZoom", 100) + delta));
         prefs.edit().putInt("textZoom", z).apply();
@@ -1408,6 +1496,10 @@ public class MainActivity extends Activity {
                 (prefs.getBoolean("hideBars", true) ? "✓ " : "✗ ") + t("Hide the toolbar while scrolling"),
                 (prefs.getBoolean("cookies", true) ? "✓ " : "✗ ") + t("Hide cookie pop-ups"),
                 (prefs.getBoolean("pip", true) ? "✓ " : "✗ ") + t("Keep full-screen videos playing in a small window"),
+                (prefs.getBoolean("youtube", true) ? "✓ " : "✗ ") + t("Block YouTube ads"),
+                (prefs.getBoolean("suggest", true) ? "✓ " : "✗ ") + t("Search suggestions (from DuckDuckGo)"),
+                (prefs.getBoolean("bgAudio", false) ? "✓ " : "✗ ") + t("Keep playing audio when I leave the app"),
+                (prefs.getBoolean("lockPrivate", false) ? "✓ " : "✗ ") + t("Lock private tabs with my screen lock"),
                 "🌙 " + t("Dark mode") + ": " + t(dark.equals("on") ? "On" : dark.equals("off") ? "Off" : "Follow the phone"),
                 "🔠 " + t("Text size") + ": " + prefs.getInt("textZoom", 100) + "%",
                 "🌐 " + t("Language") + ": " + (lang.equals("he") ? "עברית" : lang.equals("en") ? "English" : t("Follow the phone")),
@@ -1431,34 +1523,38 @@ public class MainActivity extends Activity {
                 case 5: flip("restore"); showSettings(); break;
                 case 8: flip("cookies"); showSettings(); break;
                 case 9: flip("pip"); showSettings(); break;
+                case 10: flip("youtube"); toast(t("Takes effect in new tabs")); showSettings(); break;
+                case 11: flip("suggest"); showSettings(); break;
+                case 12: prefs.edit().putBoolean("bgAudio", !prefs.getBoolean("bgAudio", false)).apply(); showSettings(); break;
+                case 13: prefs.edit().putBoolean("lockPrivate", !prefs.getBoolean("lockPrivate", false)).apply(); showSettings(); break;
                 case 7: flip("hideBars"); setBars(true); showSettings(); break;
                 case 6: prefs.edit().putBoolean("closeOld", !prefs.getBoolean("closeOld", false)).apply(); showSettings(); break;
-                case 10: {
+                case 14: {
                     String[] opts = {t("Follow the phone"), t("On"), t("Off")}; String[] keys = {"auto", "on", "off"};
                     int sel = dark.equals("on") ? 1 : dark.equals("off") ? 2 : 0;
                     new AlertDialog.Builder(this).setTitle(t("Dark mode")).setSingleChoiceItems(opts, sel, (dd, i) -> { prefs.edit().putString("dark", keys[i]).apply(); dd.dismiss(); saveTabs(); recreate(); }).show();
                     break;
                 }
-                case 11: {
+                case 15: {
                     String[] opts = {"85%", "100%", "115%", "130%", "150%"}; int[] vals = {85, 100, 115, 130, 150};
                     int sel = 1; for (int i = 0; i < vals.length; i++) if (vals[i] == prefs.getInt("textZoom", 100)) sel = i;
                     new AlertDialog.Builder(this).setTitle(t("Text size")).setSingleChoiceItems(opts, sel, (dd, i) -> { prefs.edit().putInt("textZoom", vals[i]).apply(); for (Tab x : tabs) x.wv.getSettings().setTextZoom(vals[i]); dd.dismiss(); }).show();
                     break;
                 }
-                case 12: {
+                case 16: {
                     String[] opts = {t("Follow the phone"), "English", "עברית"}; String[] keys = {"auto", "en", "he"};
                     int sel = lang.equals("en") ? 1 : lang.equals("he") ? 2 : 0;
                     new AlertDialog.Builder(this).setTitle(t("Language")).setSingleChoiceItems(opts, sel, (dd, i) -> { prefs.edit().putString("lang", keys[i]).apply(); dd.dismiss(); saveTabs(); recreate(); }).show();
                     break;
                 }
-                case 13: {
+                case 17: {
                     try { startActivity(new Intent(Settings.ACTION_MANAGE_DEFAULT_APPS_SETTINGS)); toast(t("Tap “Browser app” and pick NoamBrowser")); }
                     catch (Exception e) { startActivity(new Intent(Settings.ACTION_SETTINGS)); }
                     break;
                 }
-                case 14: clearData(); break;
-                case 15: checkUpdate(true); break;
-                case 16: {
+                case 18: clearData(); break;
+                case 19: checkUpdate(true); break;
+                case 20: {
                     new AlertDialog.Builder(this).setTitle("NoamBrowser " + version()).setMessage(t("A private browser by Noam. Ads and trackers are blocked, and nothing you do is sent to the developer.") + "\n\nnoamtoder.com")
                             .setPositiveButton(t("OK"), null).setNeutralButton(t("Check for updates"), (x, y) -> checkUpdate(true)).show();
                     break;
@@ -1849,7 +1945,7 @@ public class MainActivity extends Activity {
             java.util.ArrayList<String> said = d.getStringArrayListExtra(android.speech.RecognizerIntent.EXTRA_RESULTS);
             if (said != null && !said.isEmpty()) { address.setText(said.get(0)); go(said.get(0)); }
         }
-        if (code == REQ_UNLOCK) { Runnable r = afterUnlock; afterUnlock = null; if (result == RESULT_OK && r != null) r.run(); }
+        if (code == REQ_UNLOCK) { Runnable r = afterUnlock, fail = afterLockFail; afterUnlock = null; afterLockFail = null; if (result == RESULT_OK) { if (r != null) r.run(); } else if (fail != null) fail.run(); }
     }
 
     // ------------------------------------------------------------------ full-screen video
@@ -1949,8 +2045,20 @@ public class MainActivity extends Activity {
     }
 
     @Override protected void onPause() { super.onPause(); if (Build.VERSION.SDK_INT >= 24 && isInPictureInPictureMode()) { saveStats(); return; } saveStats(); prefs.edit().putLong("totalBlocked", totalBlocked.get()).apply(); saveTabs(); CookieManager.getInstance().flush(); if (cur != null) cur.wv.onPause(); syncSoon(0); }
-    @Override protected void onResume() { super.onResume(); if (cur != null) cur.wv.onResume(); if (vault != null && vault.signedIn() && System.currentTimeMillis() - vault.last > 60_000) syncSoon(800); }
-    @Override protected void onDestroy() { ui.removeCallbacksAndMessages(null); for (Tab x : tabs) x.wv.destroy(); super.onDestroy(); }
+    @Override protected void onResume() { super.onResume();
+        if (paused && cur != null && cur.priv && prefs.getBoolean("lockPrivate", false) && !locking) {
+            locking = true; content.setVisibility(View.INVISIBLE);
+            KeyguardManager km = (KeyguardManager) getSystemService(KEYGUARD_SERVICE);
+            if (km != null && km.isDeviceSecure()) {
+                afterUnlock = () -> { content.setVisibility(View.VISIBLE); locking = false; };
+                afterLockFail = () -> { locking = false; content.setVisibility(View.VISIBLE); for (Tab x : new ArrayList<>(tabs)) if (x.priv) closeTab(x); toast(t("Private tabs closed")); };
+                @SuppressWarnings("deprecation") Intent i = km.createConfirmDeviceCredentialIntent(t("Confirm it’s you"), t("Unlock to see your private tabs"));
+                if (i != null) startActivityForResult(i, REQ_UNLOCK); else { content.setVisibility(View.VISIBLE); locking = false; }
+            } else { content.setVisibility(View.VISIBLE); locking = false; }
+        }
+        paused = false;
+        if (cur != null) cur.wv.onResume(); if (vault != null && vault.signedIn() && System.currentTimeMillis() - vault.last > 60_000) syncSoon(800); }
+    @Override protected void onDestroy() { if (tts != null) tts.shutdown(); ui.removeCallbacksAndMessages(null); for (Tab x : tabs) x.wv.destroy(); super.onDestroy(); }
 
     private void toast(String s) { Toast.makeText(this, s, Toast.LENGTH_SHORT).show(); }
     private void copy(String s) { ((ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE)).setPrimaryClip(ClipData.newPlainText("NoamBrowser", s)); toast(t("Copied")); }

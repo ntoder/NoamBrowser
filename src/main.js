@@ -513,8 +513,8 @@ function createWindow({ urls = [], privateTab = false, restore = false } = {}) {
     // brand-new install: start with the “Switch to NoamBrowser” guide (bring bookmarks, passwords, tabs… from Chrome or Firefox)
     if (firstRun && !settings.get('switchShown')) { settings.set('switchShown', true); initial.unshift({ url: 'noam://switch/' }); }
     // after an update to a new feature version: show what's new once
-    else if (!firstRun && !process.env.NOAM_TEST && (settings.get('seenWhatsNew') || '') !== '3.4') { settings.set('seenWhatsNew', '3.4'); initial.push({ url: 'noam://whatsnew/' }); }
-    if (firstRun) settings.set('seenWhatsNew', '3.4');
+    else if (!firstRun && !process.env.NOAM_TEST && (settings.get('seenWhatsNew') || '') !== '3.5') { settings.set('seenWhatsNew', '3.5'); initial.push({ url: 'noam://whatsnew/' }); }
+    if (firstRun) settings.set('seenWhatsNew', '3.5');
     if (restore && settings.get('restoreTabs') && settings.get('session').length) initial = settings.get('session').concat(initial);
     win.webContents.send('init', {
       tabs: initial.length ? initial : [{ url: 'noam://newtab/' }],

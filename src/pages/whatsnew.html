@@ -1,6 +1,6 @@
 <!doctype html>
 <html lang="en">
-<head><meta charset="utf-8"><title>What’s new in NoamBrowser 3.4</title><link rel="stylesheet" href="pages.css"><link rel="stylesheet" href="assets/themes.css">
+<head><meta charset="utf-8"><title>What’s new in NoamBrowser 3.5</title><link rel="stylesheet" href="pages.css"><link rel="stylesheet" href="assets/themes.css">
 <style>
   .page { max-width: 860px; }
   .hero { text-align: center; padding: 34px 20px 10px; }
@@ -13,17 +13,20 @@
   .card h3 { margin: 8px 0 6px; font-size: 17px; }
   .card p { margin: 0; color: var(--muted); font-size: 14px; line-height: 1.5; }
   .card button { margin-top: 12px; }
+  .qr { display: flex; align-items: center; gap: 12px; margin-top: 12px; } .qr img { width: 96px; height: 96px; background: #fff; border-radius: 10px; padding: 4px; } .qr span { color: var(--muted); font-size: 13px; }
   .row { display: flex; gap: 10px; justify-content: center; flex-wrap: wrap; margin: 8px 0 30px; }
 </style></head>
 <body>
 <div class="page">
-  <div class="hero"><div class="big">📱💻</div><h1>NoamBrowser 3.4</h1><p>Your phone and your computer now work together, Claude is in the sidebar, and NoamBrowser for Android got a big upgrade.</p></div>
+  <div class="hero"><div class="big">📱💻</div><h1>NoamBrowser 3.5</h1><p>Your phone and your computer now work together: tabs, bookmarks, passwords, to-dos and notes everywhere. Claude is in the sidebar, and NoamBrowser for Android got a big upgrade.</p></div>
   <div class="grid">
     <div class="card"><div class="e">🤖</div><h3>Claude in the sidebar</h3><p>Ask Claude anything right next to the page you’re reading. Sign in once and you stay signed in.</p></div>
     <div class="card"><div class="e">📲</div><h3>Tabs across devices</h3><p>See the tabs open on your phone and other computers (Menu → Tabs on your other devices). Right-click a tab → Send to device.</p><button class="btn" id="remote">See my devices</button></div>
-    <div class="card"><div class="e">📱</div><h3>NoamBrowser for Android</h3><p>Sync with your NoamAccount, a password manager, a tab grid, dark mode, Hebrew, reader view, reading list, QR codes and voice search.</p><button class="btn" id="android">Get it for Android</button></div>
+    <div class="card"><div class="e">📱</div><h3>NoamBrowser for Android</h3><p>Sync with your NoamAccount, a password manager, a tab grid, dark mode, Hebrew, reader view, reading list, QR codes and voice search.</p><div class="qr"><img id="qr" alt=""><span>Scan with your phone’s camera to get it</span></div><button class="btn" id="android">Open the download page</button></div>
     <div class="card"><div class="e">🧩</div><h3>More sidebar apps</h3><p>Click + in the sidebar to add Gemini, Perplexity, Gmail, Google Calendar, YouTube Music, Spotify, Notion and more in one click.</p></div>
-    <div class="card"><div class="e">📚</div><h3>Reading list on your phone</h3><p>Save a page for later on your computer and read it on your phone, or the other way round.</p></div>
+    <div class="card"><div class="e">✅</div><h3>To-dos, notes and reading list on your phone</h3><p>Your to-dos, site notes and reading list sync with NoamBrowser for Android. Add something on one device, see it on the other.</p></div>
+    <div class="card"><div class="e">💻📱</div><h3>My devices</h3><p>One page with all your computers and phones, the tabs open on each, and a box to send any link to any of them. Right-click a link → Send link to device.</p><button class="btn" id="devices">Open My devices</button></div>
+    <div class="card"><div class="e">📺</div><h3>Phone: no YouTube ads, picture-in-picture</h3><p>NoamBrowser for Android now blocks YouTube ads, hides cookie pop-ups, keeps videos playing in a small window, and reads pages aloud.</p></div>
     <div class="card"><div class="e">🔐</div><h3>Your data stays yours</h3><p>Everything that syncs is encrypted on your device first. Not even the developer can read it.</p></div>
   </div>
   <div class="row"><button class="btn primary" id="account">Set up sync with your NoamAccount</button><button class="btn" id="done">Start browsing</button></div>

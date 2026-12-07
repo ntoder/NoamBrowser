@@ -27,11 +27,14 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.9'
-      - name: Ad and tracker block list
+      - name: Ad and tracker block list, and shared code from the desktop app
         run: |
-          curl -fsSL https://raw.githubusercontent.com/StevenBlack/hosts/master/hosts \
-            | awk '$1=="0.0.0.0" && $2!="0.0.0.0" {print tolower($2)}' | sort -u > android/app/src/main/assets/blocklist.txt
+          set -o pipefail
+          { curl -fsSL https://raw.githubusercontent.com/StevenBlack/hosts/master/hosts | awk '$1=="0.0.0.0" && $2!="0.0.0.0" {print tolower($2)}'
+            for l in easylist easyprivacy; do curl -fsSL "https://easylist.to/easylist/$l.txt" | grep -E '^\|\|[a-z0-9.-]+\^(\$third-party)?$' | sed -E 's/^\|\|([a-z0-9.-]+)\^.*/\1/' || true; done
+          } | grep -E '^[a-z0-9.-]+\.[a-z]{2,}$' | sort -u > android/app/src/main/assets/blocklist.txt
           wc -l android/app/src/main/assets/blocklist.txt
+          node scripts/android-assets.js
       - name: Signing key
         if: env.KS_B64 != ''
         run: |

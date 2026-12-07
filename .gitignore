@@ -9,3 +9,4 @@ android/build/
 android/app/build/
 android/app/src/main/assets/blocklist.txt
 android/local.properties
+android/app/src/main/assets/youtube.js

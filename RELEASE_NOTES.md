@@ -12,10 +12,18 @@
 - **Strong password generator** 🔐: when you sign up on a site, NoamBrowser offers a strong password, fills it in and saves it (and it syncs to your computer).
 - **Privacy report** 📊: how many ads and trackers were blocked, a chart of the last 7 days, who tried to track you most, and about how much time and data you saved. Tap the shield in the address bar or find it in the menu.
 - **Downloads screen** ⬇️ inside the app: see progress, open files, long-press to delete.
+- **No YouTube ads** 📺 on your phone too: the same YouTube ad shield as the desktop app.
+- **Bigger ad blocker:** EasyList and EasyPrivacy are added to the block list, so much more is blocked.
+- **Search suggestions** as you type (from DuckDuckGo, never in private tabs; you can turn them off).
+- **Read aloud** 🔊: your phone reads the page to you, in Hebrew too.
+- **Screenshot** 📸 of the page, saved to your photos and ready to share.
+- **Keep audio playing** when you leave the app (music, podcasts), if you turn it on in Settings.
+- **Lock private tabs** 🔒 with your screen lock (fingerprint, face or PIN), if you turn it on in Settings.
 
 ## 💻 Desktop
 - **Right-click a link → 📲 Send link to device** sends it straight to your phone or another computer.
 - **My devices** page (Menu → My devices): all your computers and phones, the tabs open on each, and a box to send any link to any device.
+- **Get it on your phone:** scan the QR code on the What's new or My devices page to download NoamBrowser for Android. noamtoder.com/get/noambrowser now picks the Android app automatically on phones.
 
 # NoamBrowser 3.4 📱💻 Your phone and your computer, together
 

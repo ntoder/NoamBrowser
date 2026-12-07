@@ -86,6 +86,10 @@ module.exports = function setupAccount({ settings, history, userData, uiHandle, 
   // the noam://devices page
   const devicesView = () => ({ signedIn: !!secret, user: secret ? secret.user : null, me: cfg().deviceId, devices: (cfg().devices || []).map((d) => ({ ...d, tabs: (remoteTabs.find((r) => r.device === d.device) || {}).tabs || [], platform: (remoteTabs.find((r) => r.device === d.device) || {}).platform || '' })), last: status.last || 0 });
   pageHandle('devices:list', () => devicesView());
+  // a QR code that opens the NoamBrowser download page on your phone (it picks the Android app by itself)
+  pageHandle('devices:phone-qr', () => {
+    try { const q = require('qrcode-generator'); const c = (q.default || q)(0, 'M'); c.addData('https://noamtoder.com/get/noambrowser'); c.make(); return 'data:image/svg+xml;base64,' + Buffer.from(c.createSvgTag({ cellSize: 6, margin: 2, scalable: true })).toString('base64'); } catch { return null; }
+  });
   pageHandle('devices:send', (_e, o) => sendTab(o || {}));
   pageHandle('devices:sync', async () => { await run().catch(() => {}); return devicesView(); });
   function sendTab({ to, url, title }) {
