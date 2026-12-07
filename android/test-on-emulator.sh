@@ -19,5 +19,6 @@ tap 700 955 3; alive tabgrid2; adb shell input keyevent 4; sleep 1
 tap 900 955 3; tap 875 700 3; alive tile-reading; adb shell input keyevent 4; sleep 1
 adb shell input keyevent 82; sleep 2; alive menukey; adb shell input keyevent 4; sleep 1
 tap 700 955 1; adb shell input swipe $((W*7/10)) $((H*955/1000)) $((W*7/10)) $((H*955/1000)) 900; sleep 2; alive longpress-tabs; adb shell input keyevent 4
+adb shell am start -a android.intent.action.VIEW -d "https://m.youtube.com/" com.noamtoder.browser; sleep 12; alive youtube
 echo "=== crash log ==="; adb logcat -d -b crash | tail -60
 exit 0
