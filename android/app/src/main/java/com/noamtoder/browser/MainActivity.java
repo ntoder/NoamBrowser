@@ -2044,7 +2044,15 @@ public class MainActivity extends Activity {
         super.onBackPressed();
     }
 
-    @Override protected void onPause() { super.onPause(); if (Build.VERSION.SDK_INT >= 24 && isInPictureInPictureMode()) { saveStats(); return; } saveStats(); prefs.edit().putLong("totalBlocked", totalBlocked.get()).apply(); saveTabs(); CookieManager.getInstance().flush(); if (cur != null) cur.wv.onPause(); syncSoon(0); }
+    @Override protected void onPause() {
+        super.onPause();
+        paused = true;
+        if (Build.VERSION.SDK_INT >= 24 && isInPictureInPictureMode()) { saveStats(); return; }
+        saveStats(); saveTabs(); CookieManager.getInstance().flush();
+        if (cur != null && !(cur.playing && prefs.getBoolean("bgAudio", false))) cur.wv.onPause(); // keep music and podcasts playing if you asked for that
+        syncSoon(0);
+    }
+    private boolean paused = false;
     @Override protected void onResume() { super.onResume();
         if (paused && cur != null && cur.priv && prefs.getBoolean("lockPrivate", false) && !locking) {
             locking = true; content.setVisibility(View.INVISIBLE);
