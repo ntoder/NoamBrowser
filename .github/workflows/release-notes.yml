@@ -1,0 +1,17 @@
+# Copies RELEASE_NOTES.md into the current version's draft release (when the notes changed after the build).
+name: Update release notes
+on:
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  notes:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          V=$(node -p "require('./package.json').version")
+          gh release edit "v$V" --notes-file RELEASE_NOTES.md --title "NoamBrowser $V"
+          echo "Notes updated for v$V" >> "$GITHUB_STEP_SUMMARY"

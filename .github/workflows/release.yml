@@ -85,6 +85,7 @@ jobs:
           ls -la out
           if gh release view "v$V" >/dev/null 2>&1; then
             gh release upload "v$V" out/* --clobber
+            gh release edit "v$V" --notes-file RELEASE_NOTES.md --title "NoamBrowser $V"
           else
             gh release create "v$V" out/* --draft --target "$GITHUB_SHA" --title "NoamBrowser $V" --notes-file RELEASE_NOTES.md
           fi
