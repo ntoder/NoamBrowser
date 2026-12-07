@@ -7,9 +7,15 @@
 - **Quick Settings tile:** swipe down from the top of the screen and tap "Private tab".
 - **Swipe the bottom toolbar** left or right to switch tabs.
 - **More room for pages:** the toolbar hides while you scroll down and comes back when you scroll up (you can turn this off in Settings).
+- **Picture-in-picture** 📺: leave the app during a full-screen video and it keeps playing in a small window.
+- **Cookie pop-ups hidden** 🍪 and the **empty boxes ads leave behind removed**, so pages look clean.
+- **Strong password generator** 🔐: when you sign up on a site, NoamBrowser offers a strong password, fills it in and saves it (and it syncs to your computer).
+- **Privacy report** 📊: how many ads and trackers were blocked, a chart of the last 7 days, who tried to track you most, and about how much time and data you saved. Tap the shield in the address bar or find it in the menu.
+- **Downloads screen** ⬇️ inside the app: see progress, open files, long-press to delete.
 
 ## 💻 Desktop
 - **Right-click a link → 📲 Send link to device** sends it straight to your phone or another computer.
+- **My devices** page (Menu → My devices): all your computers and phones, the tabs open on each, and a box to send any link to any device.
 
 # NoamBrowser 3.4 📱💻 Your phone and your computer, together
 

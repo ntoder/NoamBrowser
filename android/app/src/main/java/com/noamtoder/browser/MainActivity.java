@@ -113,7 +113,7 @@ public class MainActivity extends Activity {
     static class Tab {
         long used = System.currentTimeMillis();
         WebView wv; boolean priv; String title = ""; String url = ""; int blocked = 0; boolean desktop = false;
-        Bitmap thumb, icon; boolean loginOffered = false; String lastCaptured = ""; volatile String host = "";
+        Bitmap thumb, icon; boolean loginOffered = false; String lastCaptured = ""; volatile String host = ""; String generated;
     }
     private final List<Tab> tabs = new ArrayList<>();
     private Tab cur;
@@ -125,6 +125,7 @@ public class MainActivity extends Activity {
     private static volatile boolean blockLoaded = false;
     private final java.util.Set<String> allowSites = java.util.concurrent.ConcurrentHashMap.newKeySet(); // sites where you turned blocking off
     private final java.util.concurrent.atomic.AtomicLong totalBlocked = new java.util.concurrent.atomic.AtomicLong();
+    private final java.util.concurrent.ConcurrentHashMap<String, java.util.concurrent.atomic.AtomicInteger> trackers = new java.util.concurrent.ConcurrentHashMap<>(), days = new java.util.concurrent.ConcurrentHashMap<>();
     private boolean darkUi;
     private boolean profilesOk;
 
@@ -188,6 +189,7 @@ public class MainActivity extends Activity {
         loadBlocklist();
         allowSites.addAll(prefs.getStringSet("adAllow", new HashSet<>()));
         totalBlocked.set(prefs.getLong("totalBlocked", 0));
+        loadStats();
         buildUi();
         CookieManager.getInstance().setAcceptCookie(true);
 
@@ -602,7 +604,7 @@ public class MainActivity extends Activity {
         wv.setWebViewClient(new WebViewClient() {
             @Override public WebResourceResponse shouldInterceptRequest(WebView view, WebResourceRequest req) {
                 if (!req.isForMainFrame() && prefs.getBoolean("adblock", true) && !allowSites.contains(tb.host) && isBlocked(req.getUrl().getHost())) {
-                    tb.blocked++; totalBlocked.incrementAndGet();
+                    tb.blocked++; totalBlocked.incrementAndGet(); countTracker(req.getUrl().getHost());
                     if (tb == cur) { ui.removeCallbacks(chromeR); ui.postDelayed(chromeR, 250); }
                     return new WebResourceResponse("text/plain", "utf-8", new ByteArrayInputStream(new byte[0]));
                 }
@@ -638,8 +640,10 @@ public class MainActivity extends Activity {
                 String h = Uri.parse(url).getHost(); tb.host = h == null ? "" : h.toLowerCase(Locale.ROOT);
                 if (tb == cur) { progress.setVisibility(View.VISIBLE); showUrl(); updateChrome(); }
             }
+            @Override public void onPageCommitVisible(WebView view, String url) { if (url.startsWith("http")) cosmetic(tb, view); }
             @Override public void onPageFinished(WebView view, String url) {
                 tb.url = url;
+                if (url.startsWith("http")) cosmetic(tb, view);
                 if (tb == cur) { progress.setVisibility(View.INVISIBLE); showUrl(); updateChrome(); }
                 if (!tb.priv && url.startsWith("http")) data.addHistory(url, view.getTitle());
                 if (url.startsWith("http")) view.evaluateJavascript(PW_JS, null);
@@ -732,8 +736,21 @@ public class MainActivity extends Activity {
             + "document.addEventListener('click',function(e){var b=e.target&&e.target.closest&&e.target.closest('button,input[type=submit],[role=button],a');if(b)setTimeout(grab,0)},true);"
             + "document.addEventListener('keydown',function(e){if(e.key=='Enter'&&e.target&&e.target.type=='password')grab()},true);"
             + "window.addEventListener('pagehide',grab);"
+            + "function newPw(){var a=[].filter.call(document.querySelectorAll('input[type=password]'),vis);return a.length&&(a.some(function(e){return /new-password/.test(e.autocomplete)})||a.length>=2&&!a[0].value)}"
+            + "var asked=0;document.addEventListener('focusin',function(e){if(!asked&&e.target&&e.target.type=='password'&&newPw()){asked=1;try{NoamPw.newPassword()}catch(x){}}},true);"
             + "var n=0;(function look(){if([].some.call(document.querySelectorAll('input[type=password]'),vis)){try{NoamPw.hasLogin()}catch(e){}return}if(++n<15)setTimeout(look,1000)})();"
             + "})();";
+
+    // hide cookie-consent pop-ups and the empty boxes ads leave behind (like the desktop's Shields)
+    private static final String COOKIE_CSS = "#onetrust-banner-sdk,#onetrust-consent-sdk,.onetrust-pc-dark-filter,#CybotCookiebotDialog,#CybotCookiebotDialogBodyUnderlay,.fc-consent-root,.qc-cmp2-container,#qc-cmp2-container,#didomi-host,#truste-consent-track,.truste_box_overlay,#cookie-law-info-bar,.cc-window,.cc-banner,#cookie-notice,.cky-consent-container,.cky-overlay,#usercentrics-root,.sp_veil,[id^=sp_message_container],#cmpbox,#cmpbox2,.cmpboxBG,#gdpr-cookie-notice,.osano-cm-window,#iubenda-cs-banner,.termly-styles-root,#cookiescript_injected,.cookie-consent-banner,#hs-eu-cookie-confirmation{display:none!important}"
+            + "body.didomi-popup-open,body.sp-message-open,html.sp-message-open,body.qc-cmp-ui-showing{overflow:auto!important}";
+    private static final String ADS_CSS = "ins.adsbygoogle,.adsbygoogle,[id^=google_ads_iframe],[id^=div-gpt-ad],[data-ad-slot],amp-ad,amp-embed[type=taboola],[id^=taboola-],.trc_related_container,.OUTBRAIN,[data-widget-id^=outbrain],[aria-label=Advertisement],.ad-container,.ad-slot,.adslot,.advertisement,.sponsored-ad{display:none!important}";
+    private void cosmetic(Tab tb, WebView view) {
+        if (allowSites.contains(tb.host)) return;
+        String css = (prefs.getBoolean("cookies", true) ? COOKIE_CSS : "") + (prefs.getBoolean("adblock", true) ? ADS_CSS : "");
+        if (css.isEmpty()) return;
+        view.evaluateJavascript("(function(c){if(document.getElementById('noam-cosmetic'))return;var s=document.createElement('style');s.id='noam-cosmetic';s.textContent=c;(document.head||document.documentElement).appendChild(s)})(" + JSONObject.quote(css) + ")", null);
+    }
 
     private String fillJs(String user, String pass) {
         return "(function(u,p){var pw=[].filter.call(document.querySelectorAll('input[type=password]'),function(e){return e.offsetWidth||e.offsetHeight})[0]||document.querySelector('input[type=password]');if(!pw)return;"
@@ -750,6 +767,7 @@ public class MainActivity extends Activity {
         final Tab tb;
         PwBridge(Tab tb) { this.tb = tb; }
         @JavascriptInterface public void hasLogin() { runOnUiThread(() -> offerFill(tb)); }
+        @JavascriptInterface public void newPassword() { runOnUiThread(() -> offerGenerate(tb)); }
         @JavascriptInterface public void captured(String user, String pass) {
             if (pass == null || pass.isEmpty() || pass.length() > 512) return;
             String u = user == null ? "" : user.trim();
@@ -780,10 +798,32 @@ public class MainActivity extends Activity {
         tb.wv.evaluateJavascript(fillJs(p.optString("username"), p.optString("password")), null);
         try { p.put("used", Data.now()); data.savePasswords(); } catch (Exception ignored) { }
     }
+    // signing up somewhere: offer a strong password, fill it in, and save it when the form is sent
+    private void offerGenerate(Tab tb) {
+        if (tb != cur || tb.priv || !prefs.getBoolean("savePasswords", true)) return;
+        prompt("🔐 " + t("Use a strong password? NoamBrowser will remember it."), new String[]{t("Use it")}, new Runnable[]{() -> {
+            String pw = strongPassword();
+            tb.generated = pw;
+            tb.wv.evaluateJavascript("(function(p){[].forEach.call(document.querySelectorAll('input[type=password]'),function(e){if(e.value)return;var d=Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value');d.set.call(e,p);e.dispatchEvent(new Event('input',{bubbles:true}));e.dispatchEvent(new Event('change',{bubbles:true}))})})(" + JSONObject.quote(pw) + ")", null);
+            ((ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE)).setPrimaryClip(ClipData.newPlainText("NoamBrowser", pw));
+            toast(t("Strong password filled in (and copied)"));
+        }});
+    }
+    static String strongPassword() {
+        String chars = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789!@#$%&*-_?";
+        java.security.SecureRandom r = new java.security.SecureRandom(); StringBuilder b = new StringBuilder();
+        while (true) {
+            b.setLength(0); for (int i = 0; i < 18; i++) b.append(chars.charAt(r.nextInt(chars.length())));
+            String p = b.toString();
+            if (p.matches(".*[A-Z].*") && p.matches(".*[a-z].*") && p.matches(".*\\d.*") && p.matches(".*[!@#$%&*\\-_?].*")) return p;
+        }
+    }
+
     private void offerSave(Tab tb, String user, String pass) {
         if (tb.priv || !prefs.getBoolean("savePasswords", true)) return;
         String origin = originOf(tb.wv.getUrl()); if (origin == null || !origin.startsWith("http")) return;
         String key = user + "\n" + pass; if (key.equals(tb.lastCaptured)) return; tb.lastCaptured = key;
+        if (pass.equals(tb.generated)) { data.savePassword(origin, user, pass); tb.generated = null; toast(t("Password saved")); syncSoon(3000); return; }
         if (data.isNever(origin)) return;
         JSONObject existing = data.findPassword(origin, user);
         if (existing != null && pass.equals(existing.optString("password"))) return;
@@ -908,6 +948,106 @@ public class MainActivity extends Activity {
                 + "<div class=g>" + tiles + "</div><p>" + esc(note) + "</p>" + (priv ? "" : links) + "</body></html>";
     }
 
+    // ------------------------------------------------------------------ privacy report
+    private static String today() { return new java.text.SimpleDateFormat("yyyy-MM-dd", Locale.US).format(new java.util.Date()); }
+    private void countTracker(String host) {
+        if (host == null) return;
+        trackers.computeIfAbsent(Data.siteOf(host), k -> new java.util.concurrent.atomic.AtomicInteger()).incrementAndGet();
+        days.computeIfAbsent(today(), k -> new java.util.concurrent.atomic.AtomicInteger()).incrementAndGet();
+    }
+    private void loadStats() {
+        try {
+            JSONObject o = new JSONObject(prefs.getString("stats", "{}"));
+            JSONObject tr = o.optJSONObject("trackers"), dy = o.optJSONObject("days");
+            for (JSONObject src : new JSONObject[]{tr, dy}) {
+                if (src == null) continue; JSONArray names = src.names();
+                for (int i = 0; names != null && i < names.length(); i++) (src == tr ? trackers : days).put(names.getString(i), new java.util.concurrent.atomic.AtomicInteger(src.optInt(names.getString(i))));
+            }
+        } catch (Exception ignored) { }
+    }
+    private void saveStats() {
+        try {
+            prefs.edit().putLong("totalBlocked", totalBlocked.get()).apply();
+            List<java.util.Map.Entry<String, java.util.concurrent.atomic.AtomicInteger>> l = new ArrayList<>(trackers.entrySet());
+            l.sort((a, b) -> b.getValue().get() - a.getValue().get());
+            JSONObject tr = new JSONObject(); for (int i = 0; i < Math.min(300, l.size()); i++) tr.put(l.get(i).getKey(), l.get(i).getValue().get());
+            JSONObject dy = new JSONObject(); long cutoff = System.currentTimeMillis() - 40L * 86400000; java.text.SimpleDateFormat df = new java.text.SimpleDateFormat("yyyy-MM-dd", Locale.US);
+            for (java.util.Map.Entry<String, java.util.concurrent.atomic.AtomicInteger> e : days.entrySet()) { try { if (df.parse(e.getKey()).getTime() >= cutoff) dy.put(e.getKey(), e.getValue().get()); } catch (Exception ignored) { } }
+            prefs.edit().putString("stats", new JSONObject().put("trackers", tr).put("days", dy).toString()).apply();
+        } catch (Exception ignored) { }
+    }
+    private void privacyReport() {
+        saveStats();
+        long total = totalBlocked.get();
+        List<java.util.Map.Entry<String, java.util.concurrent.atomic.AtomicInteger>> l = new ArrayList<>(trackers.entrySet());
+        l.sort((a, b) -> b.getValue().get() - a.getValue().get());
+        StringBuilder top = new StringBuilder(); int max = l.isEmpty() ? 1 : l.get(0).getValue().get();
+        for (int i = 0; i < Math.min(10, l.size()); i++) { int n = l.get(i).getValue().get(); top.append("<div class=r><span>").append(esc(l.get(i).getKey())).append("</span><i style='width:").append(Math.max(4, n * 100 / max)).append("%'></i><b>").append(String.format(Locale.getDefault(), "%,d", n)).append("</b></div>"); }
+        StringBuilder bars = new StringBuilder(); int dmax = 1; String[] keys = new String[7]; int[] vals = new int[7];
+        java.text.SimpleDateFormat df = new java.text.SimpleDateFormat("yyyy-MM-dd", Locale.US), lab = new java.text.SimpleDateFormat("EEE", Locale.getDefault());
+        for (int i = 6; i >= 0; i--) { java.util.Date d = new java.util.Date(System.currentTimeMillis() - i * 86400000L); keys[6 - i] = lab.format(d); java.util.concurrent.atomic.AtomicInteger v = days.get(df.format(d)); vals[6 - i] = v == null ? 0 : v.get(); dmax = Math.max(dmax, vals[6 - i]); }
+        for (int i = 0; i < 7; i++) bars.append("<div class=c><i style='height:").append(Math.max(3, vals[i] * 100 / dmax)).append("%'></i><small>").append(esc(keys[i])).append("</small></div>");
+        long secs = total / 4, mb = total * 25 / 1024; // rough: ~¼ second and ~25 KB per blocked request
+        boolean dk = darkUi; String bgc = dk ? "#17142A" : "#FBFAFF", fgc = dk ? "#EDEAFB" : "#1C1835", card = dk ? "#221C40" : "#FFFFFF", sub = dk ? "#A9A3C9" : "#6E6890";
+        String html = "<!doctype html><html dir='" + (T.hebrew ? "rtl" : "ltr") + "'><meta name=viewport content='width=device-width,initial-scale=1'><style>body{margin:0;padding:18px;font-family:system-ui;background:" + bgc + ";color:" + fgc + "}"
+                + ".big{background:linear-gradient(135deg,#6B4EFF,#1F9D55);color:#fff;border-radius:22px;padding:22px;text-align:center}.big b{display:block;font-size:44px;letter-spacing:-1px}.big span{opacity:.9}"
+                + ".two{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin:12px 0}.k{background:" + card + ";border-radius:18px;padding:14px;text-align:center}.k b{display:block;font-size:22px}.k span{color:" + sub + ";font-size:13px}"
+                + "h3{margin:22px 4px 10px;font-size:16px}.chart{display:flex;gap:8px;align-items:flex-end;height:120px;background:" + card + ";border-radius:18px;padding:14px}.c{flex:1;display:flex;flex-direction:column;align-items:center;height:100%;justify-content:flex-end}.c i{width:100%;background:#6B4EFF;border-radius:6px 6px 2px 2px}.c small{color:" + sub + ";margin-top:6px;font-size:11px}"
+                + ".r{display:grid;grid-template-columns:1fr 34% auto;gap:10px;align-items:center;background:" + card + ";border-radius:14px;padding:10px 14px;margin:6px 0;font-size:14px}.r span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.r i{height:8px;border-radius:4px;background:#1F9D55;display:block}.r b{font-size:13px}</style>"
+                + "<div class=big><b>" + String.format(Locale.getDefault(), "%,d", total) + "</b><span>" + esc(t("ads and trackers blocked")) + "</span></div>"
+                + "<div class=two><div class=k><b>⏱ " + (secs >= 3600 ? (secs / 3600) + " " + esc(t("hr")) : (secs / 60) + " " + esc(t("min"))) + "</b><span>" + esc(t("time saved (about)")) + "</span></div><div class=k><b>📶 " + (mb >= 1024 ? String.format(Locale.US, "%.1f GB", mb / 1024f) : mb + " MB") + "</b><span>" + esc(t("data saved (about)")) + "</span></div></div>"
+                + "<h3>" + esc(t("Last 7 days")) + "</h3><div class=chart>" + bars + "</div>"
+                + "<h3>" + esc(t("Who tried to track you most")) + "</h3>" + (top.length() == 0 ? "<p style='color:" + sub + "'>" + esc(t("Nothing yet. Browse a bit and come back!")) + "</p>" : top.toString());
+        WebView w = new WebView(this); w.setBackgroundColor(bg());
+        w.loadDataWithBaseURL(null, html, "text/html", "utf-8", null);
+        Dialog d = new Dialog(this, darkUi ? android.R.style.Theme_DeviceDefault_NoActionBar : android.R.style.Theme_DeviceDefault_Light_NoActionBar);
+        LinearLayout box = new LinearLayout(this); box.setOrientation(LinearLayout.VERTICAL); box.setBackgroundColor(bg());
+        box.setOnApplyWindowInsetsListener((v, ins) -> { if (Build.VERSION.SDK_INT >= 30) { android.graphics.Insets b = ins.getInsets(WindowInsets.Type.systemBars()); v.setPadding(b.left, b.top, b.right, b.bottom); } return ins; });
+        LinearLayout head = new LinearLayout(this); head.setGravity(Gravity.CENTER_VERTICAL); head.setPadding(dp(16), dp(10), dp(6), dp(4));
+        TextView ti = new TextView(this); ti.setText("📊 " + t("Privacy report")); ti.setTextSize(20); ti.setTypeface(Typeface.DEFAULT_BOLD); ti.setTextColor(fg());
+        head.addView(ti, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+        ImageView x = icon(R.drawable.ic_close, 24); x.setOnClickListener(v -> d.dismiss()); head.addView(x, new LinearLayout.LayoutParams(dp(48), dp(48)));
+        box.addView(head); box.addView(w, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1));
+        d.setContentView(box); d.show();
+    }
+
+    // ------------------------------------------------------------------ downloads, inside the app
+    private void showDownloads() {
+        DownloadManager dm = (DownloadManager) getSystemService(DOWNLOAD_SERVICE);
+        final List<long[]> ids = new ArrayList<>(); final List<String> labels = new ArrayList<>(); final List<String> mimes = new ArrayList<>();
+        ListView list = new ListView(this);
+        ArrayAdapter<String> ad = new ArrayAdapter<>(this, android.R.layout.simple_list_item_1, labels);
+        list.setAdapter(ad);
+        Runnable fill = () -> {
+            ids.clear(); labels.clear(); mimes.clear();
+            try (Cursor c = dm.query(new DownloadManager.Query())) {
+                while (c != null && c.moveToNext()) {
+                    long id = c.getLong(c.getColumnIndexOrThrow(DownloadManager.COLUMN_ID));
+                    String title = c.getString(c.getColumnIndexOrThrow(DownloadManager.COLUMN_TITLE));
+                    int st = c.getInt(c.getColumnIndexOrThrow(DownloadManager.COLUMN_STATUS));
+                    long got = c.getLong(c.getColumnIndexOrThrow(DownloadManager.COLUMN_BYTES_DOWNLOADED_SO_FAR)), all = c.getLong(c.getColumnIndexOrThrow(DownloadManager.COLUMN_TOTAL_SIZE_BYTES));
+                    String size = android.text.format.Formatter.formatShortFileSize(this, all > 0 ? all : got);
+                    String state = st == DownloadManager.STATUS_SUCCESSFUL ? "✅ " + size : st == DownloadManager.STATUS_FAILED ? "⚠️ " + t("Failed") : st == DownloadManager.STATUS_PAUSED ? "⏸ " + t("Paused") : "⬇️ " + (all > 0 ? (got * 100 / all) + "%" : android.text.format.Formatter.formatShortFileSize(this, got));
+                    ids.add(new long[]{id, st}); labels.add(title + "\n" + state); mimes.add(c.getString(c.getColumnIndexOrThrow(DownloadManager.COLUMN_MEDIA_TYPE)));
+                }
+            } catch (Exception ignored) { }
+            java.util.Collections.reverse(ids); java.util.Collections.reverse(labels); java.util.Collections.reverse(mimes);
+            ad.notifyDataSetChanged();
+        };
+        fill.run();
+        if (labels.isEmpty()) { toast(t("No downloads yet")); return; }
+        AlertDialog d = new AlertDialog.Builder(this).setTitle("⬇️ " + t("Downloads")).setView(list).setPositiveButton(t("Close"), null)
+                .setNeutralButton(t("All files"), (x, y) -> startActivity(new Intent(DownloadManager.ACTION_VIEW_DOWNLOADS))).create();
+        Runnable tick = new Runnable() { public void run() { if (!d.isShowing()) return; fill.run(); ui.postDelayed(this, 1000); } };
+        list.setOnItemClickListener((p, v, pos, id) -> {
+            if (ids.get(pos)[1] != DownloadManager.STATUS_SUCCESSFUL) return;
+            try { startActivity(new Intent(Intent.ACTION_VIEW).setDataAndType(dm.getUriForDownloadedFile(ids.get(pos)[0]), mimes.get(pos)).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)); }
+            catch (Exception e) { toast(t("No app on this device can open that file.")); }
+        });
+        list.setOnItemLongClickListener((p, v, pos, id) -> { dm.remove(ids.get(pos)[0]); fill.run(); toast(t("Deleted")); return true; });
+        d.show(); ui.postDelayed(tick, 1000);
+    }
+
     // ------------------------------------------------------------------ the toolbar's live state: back/forward, lock, shield count
     private final Runnable chromeR = this::updateChrome;
     private void updateChrome() {
@@ -940,6 +1080,7 @@ public class MainActivity extends Activity {
                     prefs.edit().putStringSet("adAllow", new HashSet<>(allowSites)).apply();
                     cur.wv.reload();
                 })
+                .setNeutralButton("📊 " + t("Privacy report"), (d, w) -> privacyReport())
                 .setNegativeButton(t("Close"), null).show();
     }
 
@@ -984,7 +1125,8 @@ public class MainActivity extends Activity {
         tiles.add(new Object[]{"⭐", t("Bookmarks"), (Runnable) () -> showBookmarks("")});
         tiles.add(new Object[]{"🕘", t("History"), (Runnable) this::showHistory});
         tiles.add(new Object[]{"🔑", t("Passwords"), (Runnable) () -> unlockThen(this::showPasswords)});
-        tiles.add(new Object[]{"⬇️", t("Downloads"), (Runnable) () -> startActivity(new Intent(DownloadManager.ACTION_VIEW_DOWNLOADS))});
+        tiles.add(new Object[]{"⬇️", t("Downloads"), (Runnable) this::showDownloads});
+        tiles.add(new Object[]{"📊", t("Privacy report"), (Runnable) this::privacyReport});
         tiles.add(new Object[]{"📚", t("Reading list"), (Runnable) this::showReading});
         tiles.add(new Object[]{"✅", t("To-dos"), (Runnable) this::showTodos});
         if (web) {
@@ -1264,6 +1406,8 @@ public class MainActivity extends Activity {
                 (prefs.getBoolean("restore", true) ? "✓ " : "✗ ") + t("Reopen my tabs when I start"),
                 (prefs.getBoolean("closeOld", false) ? "✓ " : "✗ ") + t("Close tabs I haven’t used for a week"),
                 (prefs.getBoolean("hideBars", true) ? "✓ " : "✗ ") + t("Hide the toolbar while scrolling"),
+                (prefs.getBoolean("cookies", true) ? "✓ " : "✗ ") + t("Hide cookie pop-ups"),
+                (prefs.getBoolean("pip", true) ? "✓ " : "✗ ") + t("Keep full-screen videos playing in a small window"),
                 "🌙 " + t("Dark mode") + ": " + t(dark.equals("on") ? "On" : dark.equals("off") ? "Off" : "Follow the phone"),
                 "🔠 " + t("Text size") + ": " + prefs.getInt("textZoom", 100) + "%",
                 "🌐 " + t("Language") + ": " + (lang.equals("he") ? "עברית" : lang.equals("en") ? "English" : t("Follow the phone")),
@@ -1285,34 +1429,36 @@ public class MainActivity extends Activity {
                 case 3: flip("block3p"); for (Tab x : tabs) CookieManager.getInstance().setAcceptThirdPartyCookies(x.wv, !prefs.getBoolean("block3p", true)); showSettings(); break;
                 case 4: flip("savePasswords"); showSettings(); break;
                 case 5: flip("restore"); showSettings(); break;
+                case 8: flip("cookies"); showSettings(); break;
+                case 9: flip("pip"); showSettings(); break;
                 case 7: flip("hideBars"); setBars(true); showSettings(); break;
                 case 6: prefs.edit().putBoolean("closeOld", !prefs.getBoolean("closeOld", false)).apply(); showSettings(); break;
-                case 8: {
+                case 10: {
                     String[] opts = {t("Follow the phone"), t("On"), t("Off")}; String[] keys = {"auto", "on", "off"};
                     int sel = dark.equals("on") ? 1 : dark.equals("off") ? 2 : 0;
                     new AlertDialog.Builder(this).setTitle(t("Dark mode")).setSingleChoiceItems(opts, sel, (dd, i) -> { prefs.edit().putString("dark", keys[i]).apply(); dd.dismiss(); saveTabs(); recreate(); }).show();
                     break;
                 }
-                case 9: {
+                case 11: {
                     String[] opts = {"85%", "100%", "115%", "130%", "150%"}; int[] vals = {85, 100, 115, 130, 150};
                     int sel = 1; for (int i = 0; i < vals.length; i++) if (vals[i] == prefs.getInt("textZoom", 100)) sel = i;
                     new AlertDialog.Builder(this).setTitle(t("Text size")).setSingleChoiceItems(opts, sel, (dd, i) -> { prefs.edit().putInt("textZoom", vals[i]).apply(); for (Tab x : tabs) x.wv.getSettings().setTextZoom(vals[i]); dd.dismiss(); }).show();
                     break;
                 }
-                case 10: {
+                case 12: {
                     String[] opts = {t("Follow the phone"), "English", "עברית"}; String[] keys = {"auto", "en", "he"};
                     int sel = lang.equals("en") ? 1 : lang.equals("he") ? 2 : 0;
                     new AlertDialog.Builder(this).setTitle(t("Language")).setSingleChoiceItems(opts, sel, (dd, i) -> { prefs.edit().putString("lang", keys[i]).apply(); dd.dismiss(); saveTabs(); recreate(); }).show();
                     break;
                 }
-                case 11: {
+                case 13: {
                     try { startActivity(new Intent(Settings.ACTION_MANAGE_DEFAULT_APPS_SETTINGS)); toast(t("Tap “Browser app” and pick NoamBrowser")); }
                     catch (Exception e) { startActivity(new Intent(Settings.ACTION_SETTINGS)); }
                     break;
                 }
-                case 12: clearData(); break;
-                case 13: checkUpdate(true); break;
-                case 14: {
+                case 14: clearData(); break;
+                case 15: checkUpdate(true); break;
+                case 16: {
                     new AlertDialog.Builder(this).setTitle("NoamBrowser " + version()).setMessage(t("A private browser by Noam. Ads and trackers are blocked, and nothing you do is sent to the developer.") + "\n\nnoamtoder.com")
                             .setPositiveButton(t("OK"), null).setNeutralButton(t("Check for updates"), (x, y) -> checkUpdate(true)).show();
                     break;
@@ -1730,6 +1876,18 @@ public class MainActivity extends Activity {
         else getWindow().getDecorView().setSystemUiVisibility(0);
     }
 
+    // ------------------------------------------------------------------ picture-in-picture: a full-screen video keeps playing in a small window
+    @Override protected void onUserLeaveHint() {
+        super.onUserLeaveHint();
+        if (fullView != null && Build.VERSION.SDK_INT >= 26 && prefs.getBoolean("pip", true)) {
+            try { enterPictureInPictureMode(new android.app.PictureInPictureParams.Builder().setAspectRatio(new android.util.Rational(16, 9)).build()); } catch (Exception ignored) { }
+        }
+    }
+    @Override public void onPictureInPictureModeChanged(boolean inPip, Configuration c) {
+        super.onPictureInPictureModeChanged(inPip, c);
+        if (!inPip && fullView != null && cur != null) cur.wv.onResume();
+    }
+
     // ------------------------------------------------------------------ links from other apps
     @Override
     protected void onNewIntent(Intent intent) { super.onNewIntent(intent); handleIntent(intent); }
@@ -1790,7 +1948,7 @@ public class MainActivity extends Activity {
         super.onBackPressed();
     }
 
-    @Override protected void onPause() { super.onPause(); prefs.edit().putLong("totalBlocked", totalBlocked.get()).apply(); saveTabs(); CookieManager.getInstance().flush(); if (cur != null) cur.wv.onPause(); syncSoon(0); }
+    @Override protected void onPause() { super.onPause(); if (Build.VERSION.SDK_INT >= 24 && isInPictureInPictureMode()) { saveStats(); return; } saveStats(); prefs.edit().putLong("totalBlocked", totalBlocked.get()).apply(); saveTabs(); CookieManager.getInstance().flush(); if (cur != null) cur.wv.onPause(); syncSoon(0); }
     @Override protected void onResume() { super.onResume(); if (cur != null) cur.wv.onResume(); if (vault != null && vault.signedIn() && System.currentTimeMillis() - vault.last > 60_000) syncSoon(800); }
     @Override protected void onDestroy() { ui.removeCallbacksAndMessages(null); for (Tab x : tabs) x.wv.destroy(); super.onDestroy(); }
 

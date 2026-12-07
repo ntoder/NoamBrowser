@@ -17,6 +17,7 @@
       d.tabs.slice(0, 25).forEach((t, k) => { const id = `t${i}-${k}`; urls[id] = t.url; items.push({ id, label: '   ' + (t.title || t.url).slice(0, 70) }); });
       if (d.tabs.length > 1) { const id = 'all' + i; urls[id] = d.tabs.map((t) => t.url); items.push({ id, label: `   Open all ${d.tabs.length}` }); }
     });
+    items.push({ type: 'separator' }, { id: 'page', label: 'All my devices…' }); urls.page = 'noam://devices/';
     const id = await popup(items, x, y);
     if (!id || !urls[id]) return;
     for (const u of [].concat(urls[id])) newTab({ url: u, background: Array.isArray(urls[id]) });

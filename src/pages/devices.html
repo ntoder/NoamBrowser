@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>My devices</title><link rel="stylesheet" href="pages.css"><link rel="stylesheet" href="assets/themes.css">
+<style>
+  .page { max-width: 900px; }
+  .devs { display: grid; grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)); gap: 14px; margin-top: 16px; }
+  .dev { background: var(--surface); border: 1px solid var(--line); border-radius: 18px; padding: 18px; }
+  .dev header { display: flex; align-items: center; gap: 12px; margin-bottom: 10px; }
+  .dev .ico { font-size: 30px; }
+  .dev h3 { margin: 0; font-size: 17px; } .dev small { color: var(--muted); }
+  .dev .me { font-size: 11px; font-weight: 700; background: var(--accent-soft); color: var(--accent); padding: 2px 8px; border-radius: 99px; margin-inline-start: 6px; }
+  .tab { display: flex; align-items: center; gap: 10px; padding: 8px 6px; border-radius: 10px; cursor: pointer; }
+  .tab:hover { background: var(--surface-2); }
+  .tab img { width: 16px; height: 16px; flex: none; }
+  .tab span { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .none { color: var(--muted); font-size: 14px; padding: 6px; }
+  .send { display: flex; gap: 8px; margin-top: 12px; }
+  .send input { flex: 1; min-width: 0; }
+  .top { display: flex; align-items: center; gap: 10px; justify-content: space-between; flex-wrap: wrap; }
+  .empty { text-align: center; padding: 50px 20px; } .empty .big { font-size: 56px; }
+</style></head>
+<body>
+<div class="page">
+  <div class="page-head top"><h1>💻📱 My devices</h1><div><span class="note" id="last"></span> <button class="btn" id="sync">Sync now</button></div></div>
+  <div id="view"></div>
+</div>
+<script src="assets/apply-theme.js"></script>
+<script src="common.js"></script>
+<script src="devices.js"></script>
+</body>
+</html>

@@ -932,6 +932,7 @@ function appMenu(sender, wcId, x, y) {
     { label: 'Speed & memory ⚡', click: () => send('tab:open', { url: 'noam://performance/' }) },
     { label: 'Account 👤', click: () => send('tab:open', { url: 'noam://account/' }) },
     { label: 'Tabs on your other devices 📲', click: () => send('shortcut', { key: 'remotetabs' }) },
+    { label: 'My devices 💻📱', click: () => send('tab:open', { url: 'noam://devices/' }) },
     { label: 'Extensions 🧩', click: () => send('tab:open', { url: 'noam://extensions/' }) },
     { label: 'Highlights 🖍️', click: () => send('tab:open', { url: 'noam://highlights/' }) },
     { label: 'Search tabs…', accelerator: 'CmdOrCtrl+Shift+A', click: () => send('shortcut', { key: 'tabsearch' }) },

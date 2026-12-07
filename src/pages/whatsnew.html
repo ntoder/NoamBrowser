@@ -30,14 +30,6 @@
 </div>
 <script src="assets/apply-theme.js"></script>
 <script src="common.js"></script>
-<script>
-(async () => {
-  await noamReady;
-  $('#android').onclick = () => window.open('https://github.com/ntoder/NoamBrowser/releases/latest', '_blank');
-  $('#account').onclick = () => noam.invoke('tab:navigate', 'noam://account/');
-  $('#done').onclick = () => noam.invoke('tab:navigate', 'noam://newtab/');
-  $('#remote').onclick = () => window.open('noam://account/', '_blank');
-})();
-</script>
+<script src="whatsnew.js"></script>
 </body>
 </html>

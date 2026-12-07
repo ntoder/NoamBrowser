@@ -83,6 +83,11 @@ module.exports = function setupAccount({ settings, history, userData, uiHandle, 
   uiHandle('account:remote-tabs', () => ({ signedIn: !!secret, devices: remoteTabs.filter((d) => d.tabs.length).sort((a, b) => b.t - a.t), targets: (cfg().devices || []).filter((d) => d.device !== cfg().deviceId).map((d) => ({ device: d.device, name: d.name })) }));
   const sendTargets = () => (secret ? (cfg().devices || []).filter((d) => d.device !== cfg().deviceId).map((d) => ({ device: d.device, name: d.name })) : []);
   uiHandle('account:send-tab', (_e, o) => sendTab(o));
+  // the noam://devices page
+  const devicesView = () => ({ signedIn: !!secret, user: secret ? secret.user : null, me: cfg().deviceId, devices: (cfg().devices || []).map((d) => ({ ...d, tabs: (remoteTabs.find((r) => r.device === d.device) || {}).tabs || [], platform: (remoteTabs.find((r) => r.device === d.device) || {}).platform || '' })), last: status.last || 0 });
+  pageHandle('devices:list', () => devicesView());
+  pageHandle('devices:send', (_e, o) => sendTab(o || {}));
+  pageHandle('devices:sync', async () => { await run().catch(() => {}); return devicesView(); });
   function sendTab({ to, url, title }) {
     if (!secret) return { error: 'Sign in to your NoamAccount first.' };
     if (!/^https?:\/\//i.test(url || '') || !(cfg().devices || []).some((d) => d.device === to)) return { error: 'Can’t send that.' };

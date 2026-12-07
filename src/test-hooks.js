@@ -744,6 +744,8 @@ fetch('/player').then(r=>r.text()).then(t=>{window.r3=Object.keys(JSON.parse(t))
       // a second sync must not open the phone's tab again
       const n1 = await js('state.tabs.length'); await page.executeJavaScript(`noam.invoke('account:sync')`); await sleep(2000);
       log('RESULT no duplicate open', (await js('state.tabs.length')) === n1);
+      await js(`newTab({ url: 'noam://devices/' })`); await sleep(2500); await shot('devices-page');
+      log('RESULT devices page', await webContents.fromId(await js('state.active.wcId')).executeJavaScript(`[...document.querySelectorAll('.dev h3')].map((h) => h.textContent).join(' | ') + ' tabs=' + document.querySelectorAll('.tab').length`));
       log('RESULT link targets', JSON.stringify(getAccount() ? getAccount().sendTargets().map((d) => d.name) : 'no api'));
       // Claude in the sidebar
       log('RESULT sidebar', await js(`JSON.stringify((state.settings.sidePanel.panels || []).map((p) => p.name))`));
