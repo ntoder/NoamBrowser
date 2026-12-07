@@ -160,6 +160,10 @@ public class Data {
         return true;
     }
 
+    public void savePasswords() {
+        try { write("passwords.enc", encrypt(new JSONObject().put("items", passwords).put("never", never).toString())); } catch (Exception ignored) { }
+    }
+
     // ------------------------------------------------------------------ the phone's secure key
     private static SecretKey key() throws Exception {
         KeyStore ks = KeyStore.getInstance("AndroidKeyStore"); ks.load(null);
