@@ -149,7 +149,7 @@ public class Vault {
         if (syncPasswords()) s.put("passwords", data.passwords);
         if (syncHistory()) s.put("history", data.historyForSync());
         s.put("openTabs", new JSONObject().put("t", Data.now()).put("tabs", openTabs));
-        s.put("extras", new JSONObject().put("readingList", data.reading).put("tombstones", data.readingDead)); // only the reading list; the computer keeps notes and to-dos
+        s.put("extras", new JSONObject().put("readingList", data.reading).put("todos", data.todos).put("notes", data.notes).put("tombstones", data.readingDead)); // reading list, to-dos and site notes (the computer also keeps sessions)
         s.put("sentTabs", sentTabs());
         return s;
     }

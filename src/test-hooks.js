@@ -31,7 +31,7 @@ window.__fp={hc:navigator.hardwareConcurrency,stable:a===b,hash:a.slice(-40),toS
 </script></body></html>`;
 
 const { BrowserWindow } = require('electron');
-module.exports = ({ app, windows, shields, vpn, settings, webContents, features, features2 }) => {
+module.exports = ({ app, windows, shields, vpn, settings, webContents, features, features2, getAccount }) => {
   fs.mkdirSync(OUT, { recursive: true });
   const log = (...a) => { const line = a.map((x) => (typeof x === 'string' ? x : JSON.stringify(x))).join(' '); console.log('[TEST]', line); fs.appendFileSync(path.join(OUT, 'log.txt'), line + '\n'); };
   app.on('web-contents-created', (_e, wc) => wc.on('console-message', (ev) => { if (ev.level === 'error' || ev.level === 'warning' || ev.level === 3 || ev.level === 2) log('console', wc.getType(), ev.message, ev.sourceId || '', ev.lineNumber || ''); }));
@@ -744,6 +744,7 @@ fetch('/player').then(r=>r.text()).then(t=>{window.r3=Object.keys(JSON.parse(t))
       // a second sync must not open the phone's tab again
       const n1 = await js('state.tabs.length'); await page.executeJavaScript(`noam.invoke('account:sync')`); await sleep(2000);
       log('RESULT no duplicate open', (await js('state.tabs.length')) === n1);
+      log('RESULT link targets', JSON.stringify(getAccount() ? getAccount().sendTargets().map((d) => d.name) : 'no api'));
       // Claude in the sidebar
       log('RESULT sidebar', await js(`JSON.stringify((state.settings.sidePanel.panels || []).map((p) => p.name))`));
       log('DONE'); setTimeout(() => app.quit(), 800);

@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="sc_new_tab">כרטיסייה חדשה</string>
+    <string name="sc_private">כרטיסייה פרטית</string>
+    <string name="sc_reading">רשימת קריאה</string>
+    <string name="sc_todos">משימות</string>
+    <string name="widget_search">חיפוש עם NoamBrowser</string>
+    <string name="widget_name">חיפוש NoamBrowser</string>
+</resources>

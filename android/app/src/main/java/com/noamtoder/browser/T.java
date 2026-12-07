@@ -177,6 +177,14 @@ public final class T {
         he("Mark as read", "סימון כנקרא");
         he("Mark as unread", "סימון כלא נקרא");
         he("QR code", "קוד QR");
+        he("To-dos", "משימות");
+        he("Add a to-do", "הוספת משימה");
+        he("Deleted", "נמחק");
+        he("Site note", "הערה לאתר");
+        he("Your note", "ההערה שלך");
+        he("Note for {0}", "הערה עבור {0}");
+        he("Write anything about this site…", "אפשר לכתוב כל דבר על האתר הזה…");
+        he("Hide the toolbar while scrolling", "הסתרת סרגל הכלים בזמן גלילה");
         he("This page stopped working, so NoamBrowser reloaded it.", "הדף הפסיק לעבוד, אז NoamBrowser טען אותו מחדש.");
         he("Close tabs I haven’t used for a week", "סגירת כרטיסיות שלא השתמשתי בהן שבוע");
         he("Closed {0} tabs you hadn’t used for a week", "נסגרו {0} כרטיסיות שלא השתמשת בהן שבוע");

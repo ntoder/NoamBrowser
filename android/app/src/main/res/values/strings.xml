@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">NoamBrowser</string>
+    <string name="sc_new_tab">New tab</string>
+    <string name="sc_private">Private tab</string>
+    <string name="sc_reading">Reading list</string>
+    <string name="sc_todos">To-dos</string>
+    <string name="widget_search">Search with NoamBrowser</string>
+    <string name="widget_name">NoamBrowser search</string>
+</resources>

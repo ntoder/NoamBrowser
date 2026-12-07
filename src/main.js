@@ -69,6 +69,7 @@ const SEARCH_ENGINES = {
   bing: { name: 'Bing', url: 'https://www.bing.com/search?q=%s' },
 };
 
+let accountApi = null; // set once the NoamAccount module starts
 const firstRun = !fs.existsSync(path.join(userData, 'settings.json')) && !process.env.NOAM_NO_WELCOME && (!process.env.NOAM_TEST || !!process.env.NOAM_TEST_SWITCH);
 const settings = new Store(userData, 'settings', {
   searchEngine: 'duckduckgo',
@@ -676,6 +677,9 @@ function buildContextMenu(wc, p) {
     t.push({ label: 'Open link in private tab', click: () => send('tab:open', { url: p.linkURL, private: true }) });
     t.push({ label: 'Open link in new window', click: () => createWindow({ urls: [p.linkURL] }) });
     t.push({ label: 'Copy link address', click: () => clipboard.writeText(p.linkURL) });
+    // 3.5: send a link straight to your phone or another computer
+    const targets = accountApi && !isPrivate && /^https?:/.test(p.linkURL) ? accountApi.sendTargets() : [];
+    if (targets.length) t.push({ label: '📲 Send link to device', submenu: targets.map((d) => ({ label: d.name, click: () => { const r = accountApi.sendTab({ to: d.device, url: p.linkURL, title: p.linkText || p.linkURL }); send('toast', r.ok ? `📲 Sent to ${d.name}. It opens there the next time it syncs.` : r.error); } })) });
     t.push({ label: 'Save link as…', click: () => wc.downloadURL(p.linkURL) });
     t.push({ type: 'separator' });
   }
@@ -1207,7 +1211,7 @@ app.whenReady().then(async () => {
   let chatApi = null;
   try { chatApi = require('./chat')({ userData, uiHandle, iconPath, broadcast }); } catch (e) { console.error('chat', e); }
   try {
-    const account = require('./account')({ settings, history, userData, uiHandle, pageHandle, broadcast, broadcastPages, features, chatApi, getSession: () => mainSession() });
+    const account = accountApi = require('./account')({ settings, history, userData, uiHandle, pageHandle, broadcast, broadcastPages, features, chatApi, getSession: () => mainSession() });
     const touch0 = features.syncTouch; features.syncTouch = () => { try { touch0(); } catch {} account.touch(); };
     if (chatApi) chatApi.onSave = () => account.touch(); // new chat messages reach your other computers
   } catch (e) { console.error('account', e); }
@@ -1230,7 +1234,7 @@ app.whenReady().then(async () => {
   setInterval(() => broadcast('stats:update', statsSummary()), 5000);
   nativeTheme.on('updated', applyThemeToWindows);
 
-  if (TEST_MODE) require('./test-hooks')({ app, windows, shields, vpn, settings, webContents, features, features2 });
+  if (TEST_MODE) require('./test-hooks')({ app, windows, shields, vpn, settings, webContents, features, features2, getAccount: () => accountApi });
 });
 
 app.on('window-all-closed', () => app.quit());

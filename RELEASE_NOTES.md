@@ -1,3 +1,16 @@
+# NoamBrowser 3.5 ✅ Your to-dos, notes and links everywhere
+
+## 📱 Android
+- **To-dos ✅ and site notes 📝 that sync** with your computer. Add a to-do on your phone and it's on your computer, or the other way round. When you visit a site you wrote a note about, NoamBrowser shows it.
+- **Home-screen search widget:** a search bar on your home screen, with a 🎤 microphone for voice search.
+- **App shortcuts:** long-press the NoamBrowser icon for New tab, Private tab, Reading list or To-dos.
+- **Quick Settings tile:** swipe down from the top of the screen and tap "Private tab".
+- **Swipe the bottom toolbar** left or right to switch tabs.
+- **More room for pages:** the toolbar hides while you scroll down and comes back when you scroll up (you can turn this off in Settings).
+
+## 💻 Desktop
+- **Right-click a link → 📲 Send link to device** sends it straight to your phone or another computer.
+
 # NoamBrowser 3.4 📱💻 Your phone and your computer, together
 
 ## 🤖 Claude in the sidebar

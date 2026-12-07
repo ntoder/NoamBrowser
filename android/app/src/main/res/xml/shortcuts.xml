@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut android:shortcutId="newtab" android:enabled="true" android:icon="@mipmap/ic_launcher" android:shortcutShortLabel="@string/sc_new_tab">
+        <intent android:action="com.noamtoder.browser.NEW_TAB" android:targetPackage="com.noamtoder.browser" android:targetClass="com.noamtoder.browser.MainActivity" />
+    </shortcut>
+    <shortcut android:shortcutId="private" android:enabled="true" android:icon="@mipmap/ic_launcher" android:shortcutShortLabel="@string/sc_private">
+        <intent android:action="com.noamtoder.browser.PRIVATE_TAB" android:targetPackage="com.noamtoder.browser" android:targetClass="com.noamtoder.browser.MainActivity" />
+    </shortcut>
+    <shortcut android:shortcutId="reading" android:enabled="true" android:icon="@mipmap/ic_launcher" android:shortcutShortLabel="@string/sc_reading">
+        <intent android:action="com.noamtoder.browser.READING" android:targetPackage="com.noamtoder.browser" android:targetClass="com.noamtoder.browser.MainActivity" />
+    </shortcut>
+    <shortcut android:shortcutId="todos" android:enabled="true" android:icon="@mipmap/ic_launcher" android:shortcutShortLabel="@string/sc_todos">
+        <intent android:action="com.noamtoder.browser.TODOS" android:targetPackage="com.noamtoder.browser" android:targetClass="com.noamtoder.browser.MainActivity" />
+    </shortcut>
+</shortcuts>

@@ -81,7 +81,9 @@ module.exports = function setupAccount({ settings, history, userData, uiHandle, 
     }
   }
   uiHandle('account:remote-tabs', () => ({ signedIn: !!secret, devices: remoteTabs.filter((d) => d.tabs.length).sort((a, b) => b.t - a.t), targets: (cfg().devices || []).filter((d) => d.device !== cfg().deviceId).map((d) => ({ device: d.device, name: d.name })) }));
-  uiHandle('account:send-tab', (_e, { to, url, title }) => {
+  const sendTargets = () => (secret ? (cfg().devices || []).filter((d) => d.device !== cfg().deviceId).map((d) => ({ device: d.device, name: d.name })) : []);
+  uiHandle('account:send-tab', (_e, o) => sendTab(o));
+  function sendTab({ to, url, title }) {
     if (!secret) return { error: 'Sign in to your NoamAccount first.' };
     if (!/^https?:\/\//i.test(url || '') || !(cfg().devices || []).some((d) => d.device === to)) return { error: 'Can’t send that.' };
     const list = (cfg().sentTabs || []).filter((x) => Date.now() - x.t < 14 * 864e5);
@@ -89,7 +91,7 @@ module.exports = function setupAccount({ settings, history, userData, uiHandle, 
     setCfg({ sentTabs: list.slice(-50) });
     run().catch(() => {});
     return { ok: true };
-  });
+  }
   function merge(remote) {
     const r = syncer.merge({ ...remote, passwords: undefined }); // bookmarks, settings, extras
     if (cfg().passwords && remote.passwords) r.passwords = syncer.passwords.mergeFrom(remote.passwords);
@@ -217,6 +219,6 @@ module.exports = function setupAccount({ settings, history, userData, uiHandle, 
   pageHandle('account:remove-device', async (_e, id) => { const r = await api('DELETE', '/v1/vaults/' + id); set({ devices: r.devices.map((d) => ({ ...d, me: d.device === cfg().deviceId })) }); return pub(); });
 
   start();
-  return { touch, run, pub, signedIn: () => !!secret };
+  return { touch, run, pub, signedIn: () => !!secret, sendTargets, sendTab };
 };
 module.exports.lock = lock; module.exports.unlock = unlock; module.exports.derive = derive;

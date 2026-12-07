@@ -131,6 +131,7 @@ public class MainActivity extends Activity {
     private EditText address;
     private TextView tabsBtn, shieldChip;
     private ImageView backBtn, fwdBtn, lockIcon, micBtn;
+    private LinearLayout bottom; private View bottomLine;
     private ProgressBar progress;
     private SwipeRefreshLayout swipe;
     private FrameLayout content;
@@ -340,7 +341,7 @@ public class MainActivity extends Activity {
         root.addView(findBar);
 
         // ---- bottom toolbar, like Chrome and Samsung Internet: back, forward, home, tabs, menu
-        LinearLayout bottom = new LinearLayout(this);
+        bottom = new LinearLayout(this);
         bottom.setGravity(Gravity.CENTER_VERTICAL);
         bottom.setPadding(dp(6), dp(2), dp(6), dp(2));
         bottom.setBackgroundColor(bg);
@@ -367,8 +368,24 @@ public class MainActivity extends Activity {
         bottom.addView(tabsCell, new LinearLayout.LayoutParams(0, dp(52), 1));
         bottom.addView(more, new LinearLayout.LayoutParams(0, dp(52), 1));
         View line = new View(this); line.setBackgroundColor(darkUi ? Color.parseColor("#2A2547") : Color.parseColor("#ECE9F6"));
+        bottomLine = line;
         root.addView(line, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 1));
         root.addView(bottom);
+        // swipe left or right on the toolbar to switch tabs
+        final android.view.GestureDetector swipeTabs = new android.view.GestureDetector(this, new android.view.GestureDetector.SimpleOnGestureListener() {
+            @Override public boolean onDown(android.view.MotionEvent e) { return false; }
+            @Override public boolean onFling(android.view.MotionEvent a, android.view.MotionEvent b, float vx, float vy) {
+                if (a == null || Math.abs(vx) < Math.abs(vy) * 1.5 || Math.abs(b.getX() - a.getX()) < dp(60) || tabs.size() < 2 || cur == null) return false;
+                int i = tabs.indexOf(cur), n = tabs.size();
+                boolean next = (vx < 0) != (getResources().getConfiguration().getLayoutDirection() == View.LAYOUT_DIRECTION_RTL);
+                show(tabs.get((i + (next ? 1 : n - 1)) % n));
+                toast(tabTitle(cur));
+                return true;
+            }
+        });
+        View.OnTouchListener swipe = (v, e) -> { swipeTabs.onTouchEvent(e); return false; };
+        for (int k = 0; k < bottom.getChildCount(); k++) bottom.getChildAt(k).setOnTouchListener(swipe);
+        bottom.setOnTouchListener((v, e) -> swipeTabs.onTouchEvent(e));
 
         root.setOnApplyWindowInsetsListener((v, ins) -> {
             if (Build.VERSION.SDK_INT >= 30) {
@@ -454,6 +471,7 @@ public class MainActivity extends Activity {
         hidePrompt();
         showUrl();
         updateChrome();
+        setBars(true);
     }
 
     // a small picture of the tab for the tab grid, copied from the screen (safe on every graphics chip)
@@ -501,6 +519,7 @@ public class MainActivity extends Activity {
         showTabsNow();
     }
     private boolean showingTabs = false;
+    private String lastNoteSite = "";
     private void showTabsNow() {
         Dialog d = new Dialog(this, darkUi ? android.R.style.Theme_DeviceDefault_NoActionBar : android.R.style.Theme_DeviceDefault_Light_NoActionBar);
         LinearLayout box = new LinearLayout(this); box.setOrientation(LinearLayout.VERTICAL); box.setBackgroundColor(bg());
@@ -624,6 +643,7 @@ public class MainActivity extends Activity {
                 if (tb == cur) { progress.setVisibility(View.INVISIBLE); showUrl(); updateChrome(); }
                 if (!tb.priv && url.startsWith("http")) data.addHistory(url, view.getTitle());
                 if (url.startsWith("http")) view.evaluateJavascript(PW_JS, null);
+                if (tb == cur && url.startsWith("http")) { String site = Data.siteOf(tb.host); if (!data.noteFor(site).isEmpty() && !site.equals(lastNoteSite)) { lastNoteSite = site; String n = data.noteFor(site); prompt("📝 " + (n.length() > 60 ? n.substring(0, 60) + "…" : n), new String[]{t("Open")}, new Runnable[]{() -> siteNote()}); } }
                 saveTabs();
             }
         });
@@ -660,6 +680,10 @@ public class MainActivity extends Activity {
             }
         });
 
+        wv.setOnScrollChangeListener((v, x, y, ox, oy) -> {
+            if (tb != cur || !prefs.getBoolean("hideBars", true)) return;
+            if (y - oy > dp(8) && y > dp(120)) setBars(false); else if (oy - y > dp(8) || y < dp(40)) setBars(true);
+        });
         wv.setDownloadListener((url, ua, disp, mime, len) -> download(url, ua, disp, mime));
         wv.setOnLongClickListener(v -> longPress(tb));
         return wv;
@@ -962,6 +986,7 @@ public class MainActivity extends Activity {
         tiles.add(new Object[]{"🔑", t("Passwords"), (Runnable) () -> unlockThen(this::showPasswords)});
         tiles.add(new Object[]{"⬇️", t("Downloads"), (Runnable) () -> startActivity(new Intent(DownloadManager.ACTION_VIEW_DOWNLOADS))});
         tiles.add(new Object[]{"📚", t("Reading list"), (Runnable) this::showReading});
+        tiles.add(new Object[]{"✅", t("To-dos"), (Runnable) this::showTodos});
         if (web) {
             tiles.add(new Object[]{"📖", t("Reader view"), (Runnable) this::reader});
             tiles.add(new Object[]{"🔍", t("Find in page"), (Runnable) () -> { findBar.setVisibility(View.VISIBLE); findText.requestFocus(); cur.wv.setFindListener((a, n, done) -> findCount.setText(n == 0 ? "0" : (a + 1) + "/" + n)); }});
@@ -969,6 +994,7 @@ public class MainActivity extends Activity {
             tiles.add(new Object[]{"🖨️", t("Print / PDF"), (Runnable) this::print});
             tiles.add(new Object[]{"📱", t("Add to home screen"), (Runnable) this::addToHome});
             tiles.add(new Object[]{"🔳", t("QR code"), (Runnable) this::showQr});
+            tiles.add(new Object[]{"📝", t(data.noteFor(Data.siteOf(cur.host)).isEmpty() ? "Site note" : "Your note"), (Runnable) this::siteNote});
             tiles.add(new Object[]{data.findReading(cur.url) != null ? "✅" : "📚", t(data.findReading(cur.url) != null ? "In reading list" : "Read later"), (Runnable) () -> { if (data.findReading(cur.url) == null) { data.addReading(cur.url, cur.title); toast("📚 " + t("Saved to your reading list")); syncSoon(3000); } else showReading(); }});
             if (vault.signedIn() && !cur.priv) tiles.add(new Object[]{"📲", t("Send to device"), (Runnable) this::sendToDevice});
         }
@@ -1012,6 +1038,56 @@ public class MainActivity extends Activity {
         if (l != null) c.setOnClickListener(l);
         return c;
     }
+    private boolean barsShown = true;
+    private void setBars(boolean on) {
+        if (on == barsShown || bottom == null) return;
+        barsShown = on;
+        bottom.setVisibility(on ? View.VISIBLE : View.GONE);
+        bottomLine.setVisibility(on ? View.VISIBLE : View.GONE);
+    }
+
+    private void focusAddress() {
+        address.requestFocus();
+        InputMethodManager im = (InputMethodManager) getSystemService(INPUT_METHOD_SERVICE);
+        address.postDelayed(() -> im.showSoftInput(address, 0), 150);
+    }
+
+    // ------------------------------------------------------------------ to-dos and notes (the same ones as on your computer)
+    private void showTodos() {
+        LinearLayout box = new LinearLayout(this); box.setOrientation(LinearLayout.VERTICAL); box.setPadding(dp(16), dp(4), dp(16), 0);
+        LinearLayout add = new LinearLayout(this); add.setGravity(Gravity.CENTER_VERTICAL);
+        EditText in = new EditText(this); in.setHint(t("Add a to-do")); in.setSingleLine(true); in.setImeOptions(EditorInfo.IME_ACTION_DONE);
+        add.addView(in, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+        TextView plus = pillBtn("＋", null); add.addView(plus);
+        box.addView(add);
+        ListView list = new ListView(this); list.setChoiceMode(ListView.CHOICE_MODE_MULTIPLE);
+        box.addView(list, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(380)));
+        final List<JSONObject>[] items = new List[1];
+        Runnable fill = () -> {
+            items[0] = data.todoList();
+            List<String> labels = new ArrayList<>(); for (JSONObject x : items[0]) labels.add(x.optString("text"));
+            list.setAdapter(new ArrayAdapter<>(this, android.R.layout.simple_list_item_multiple_choice, labels));
+            for (int k = 0; k < items[0].size(); k++) list.setItemChecked(k, items[0].get(k).optBoolean("done"));
+        };
+        fill.run();
+        Runnable doAdd = () -> { String x = in.getText().toString().trim(); if (x.isEmpty()) return; data.addTodo(x); in.setText(""); fill.run(); syncSoon(3000); };
+        plus.setOnClickListener(v -> doAdd.run());
+        in.setOnEditorActionListener((v, id, ev) -> { doAdd.run(); return true; });
+        list.setOnItemClickListener((p, v, pos, id) -> { data.toggleTodo(items[0].get(pos)); syncSoon(3000); ui.postDelayed(fill, 250); });
+        list.setOnItemLongClickListener((p, v, pos, id) -> { data.removeTodo(items[0].get(pos)); fill.run(); syncSoon(3000); toast(t("Deleted")); return true; });
+        new AlertDialog.Builder(this).setTitle("✅ " + t("To-dos")).setView(box).setPositiveButton(t("Done"), null).show();
+    }
+
+    private void siteNote() {
+        final String site = Data.siteOf(cur.host); if (site.isEmpty()) return;
+        EditText in = new EditText(this); in.setText(data.noteFor(site)); in.setHint(t("Write anything about this site…")); in.setMinLines(4); in.setGravity(Gravity.TOP);
+        LinearLayout box = new LinearLayout(this); box.setPadding(dp(20), dp(8), dp(20), 0); box.addView(in, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        new AlertDialog.Builder(this).setTitle("📝 " + f("Note for {0}", site)).setView(box)
+                .setPositiveButton(t("Save"), (d, w) -> { data.setNote(site, in.getText().toString()); syncSoon(3000); updateChrome(); })
+                .setNeutralButton(t("Delete"), (d, w) -> { data.setNote(site, ""); syncSoon(3000); })
+                .setNegativeButton(t("Cancel"), null).show();
+    }
+
     private void tabsMenu() {
         String[] items = {t("New tab"), "🕶 " + t("New private tab"), t("Close this tab"), t("Close all tabs")};
         new AlertDialog.Builder(this).setItems(items, (d, w) -> {
@@ -1187,6 +1263,7 @@ public class MainActivity extends Activity {
                 (prefs.getBoolean("savePasswords", true) ? "✓ " : "✗ ") + t("Offer to save passwords"),
                 (prefs.getBoolean("restore", true) ? "✓ " : "✗ ") + t("Reopen my tabs when I start"),
                 (prefs.getBoolean("closeOld", false) ? "✓ " : "✗ ") + t("Close tabs I haven’t used for a week"),
+                (prefs.getBoolean("hideBars", true) ? "✓ " : "✗ ") + t("Hide the toolbar while scrolling"),
                 "🌙 " + t("Dark mode") + ": " + t(dark.equals("on") ? "On" : dark.equals("off") ? "Off" : "Follow the phone"),
                 "🔠 " + t("Text size") + ": " + prefs.getInt("textZoom", 100) + "%",
                 "🌐 " + t("Language") + ": " + (lang.equals("he") ? "עברית" : lang.equals("en") ? "English" : t("Follow the phone")),
@@ -1208,33 +1285,34 @@ public class MainActivity extends Activity {
                 case 3: flip("block3p"); for (Tab x : tabs) CookieManager.getInstance().setAcceptThirdPartyCookies(x.wv, !prefs.getBoolean("block3p", true)); showSettings(); break;
                 case 4: flip("savePasswords"); showSettings(); break;
                 case 5: flip("restore"); showSettings(); break;
+                case 7: flip("hideBars"); setBars(true); showSettings(); break;
                 case 6: prefs.edit().putBoolean("closeOld", !prefs.getBoolean("closeOld", false)).apply(); showSettings(); break;
-                case 7: {
+                case 8: {
                     String[] opts = {t("Follow the phone"), t("On"), t("Off")}; String[] keys = {"auto", "on", "off"};
                     int sel = dark.equals("on") ? 1 : dark.equals("off") ? 2 : 0;
                     new AlertDialog.Builder(this).setTitle(t("Dark mode")).setSingleChoiceItems(opts, sel, (dd, i) -> { prefs.edit().putString("dark", keys[i]).apply(); dd.dismiss(); saveTabs(); recreate(); }).show();
                     break;
                 }
-                case 8: {
+                case 9: {
                     String[] opts = {"85%", "100%", "115%", "130%", "150%"}; int[] vals = {85, 100, 115, 130, 150};
                     int sel = 1; for (int i = 0; i < vals.length; i++) if (vals[i] == prefs.getInt("textZoom", 100)) sel = i;
                     new AlertDialog.Builder(this).setTitle(t("Text size")).setSingleChoiceItems(opts, sel, (dd, i) -> { prefs.edit().putInt("textZoom", vals[i]).apply(); for (Tab x : tabs) x.wv.getSettings().setTextZoom(vals[i]); dd.dismiss(); }).show();
                     break;
                 }
-                case 9: {
+                case 10: {
                     String[] opts = {t("Follow the phone"), "English", "עברית"}; String[] keys = {"auto", "en", "he"};
                     int sel = lang.equals("en") ? 1 : lang.equals("he") ? 2 : 0;
                     new AlertDialog.Builder(this).setTitle(t("Language")).setSingleChoiceItems(opts, sel, (dd, i) -> { prefs.edit().putString("lang", keys[i]).apply(); dd.dismiss(); saveTabs(); recreate(); }).show();
                     break;
                 }
-                case 10: {
+                case 11: {
                     try { startActivity(new Intent(Settings.ACTION_MANAGE_DEFAULT_APPS_SETTINGS)); toast(t("Tap “Browser app” and pick NoamBrowser")); }
                     catch (Exception e) { startActivity(new Intent(Settings.ACTION_SETTINGS)); }
                     break;
                 }
-                case 11: clearData(); break;
-                case 12: checkUpdate(true); break;
-                case 13: {
+                case 12: clearData(); break;
+                case 13: checkUpdate(true); break;
+                case 14: {
                     new AlertDialog.Builder(this).setTitle("NoamBrowser " + version()).setMessage(t("A private browser by Noam. Ads and trackers are blocked, and nothing you do is sent to the developer.") + "\n\nnoamtoder.com")
                             .setPositiveButton(t("OK"), null).setNeutralButton(t("Check for updates"), (x, y) -> checkUpdate(true)).show();
                     break;
@@ -1659,6 +1737,20 @@ public class MainActivity extends Activity {
     private boolean handleIntent(Intent i) {
         if (i == null) return false;
         String a = i.getAction();
+        if (a != null && a.startsWith("com.noamtoder.browser.")) { // home-screen shortcuts, the widget and the quick-settings tile
+            final String what = a.substring(22);
+            ui.post(() -> {
+                switch (what) {
+                    case "NEW_TAB": newTab(null, false, true); break;
+                    case "PRIVATE_TAB": newTab(null, true, true); break;
+                    case "READING": showReading(); break;
+                    case "TODOS": showTodos(); break;
+                    case "SEARCH": if (cur == null || !isStart(cur)) newTab(null, false, true); else focusAddress(); break;
+                    case "VOICE": voiceSearch(); break;
+                }
+            });
+            return what.equals("NEW_TAB") || what.equals("PRIVATE_TAB") || what.equals("SEARCH");
+        }
         if (Intent.ACTION_VIEW.equals(a) && i.getData() != null) {
             String u = i.getDataString();
             if (u != null && (u.startsWith("http://") || u.startsWith("https://"))) { newTab(u, false, false); return true; }
