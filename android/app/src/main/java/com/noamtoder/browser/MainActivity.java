@@ -636,6 +636,8 @@ public class MainActivity extends Activity {
                 if (sch.equals("noam")) { // links on the start page
                     String what = u.getSchemeSpecificPart().replace("/", "");
                     if (what.equals("account")) showAccount(); else if (what.equals("bookmarks")) showBookmarks(""); else if (what.equals("history")) showHistory();
+                    else if (what.equals("customize")) customizeStart();
+                    else if (what.startsWith("hide")) { String h = u.getQueryParameter("h"); if (h != null) { java.util.Set<String> hid = new HashSet<>(prefs.getStringSet("hiddenTiles", new HashSet<>())); hid.add(h); prefs.edit().putStringSet("hiddenTiles", hid).apply(); openStart(tb); } }
                     return true;
                 }
                 // mailto:, tel:, intent:, market:… open the right app
@@ -695,12 +697,18 @@ public class MainActivity extends Activity {
             }
             @Override public void onPermissionRequest(PermissionRequest req) { runOnUiThread(() -> askPermission(req)); }
             @Override public void onGeolocationPermissionsShowPrompt(String origin, GeolocationPermissions.Callback cb) {
-                new AlertDialog.Builder(MainActivity.this).setMessage(f("{0} wants to know your location.", Uri.parse(origin).getHost()))
-                        .setPositiveButton(t("Allow"), (d, w) -> {
-                            if (has(Manifest.permission.ACCESS_FINE_LOCATION)) cb.invoke(origin, true, false);
-                            else { pendingGeo = cb; pendingGeoOrigin = origin; requestPermissions(new String[]{Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION}, REQ_GEO); }
-                        })
-                        .setNegativeButton(t("Block"), (d, w) -> cb.invoke(origin, false, false)).show();
+                final String host = Uri.parse(origin).getHost();
+                Runnable allow = () -> {
+                    if (has(Manifest.permission.ACCESS_FINE_LOCATION)) cb.invoke(origin, true, false);
+                    else { pendingGeo = cb; pendingGeoOrigin = origin; requestPermissions(new String[]{Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION}, REQ_GEO); }
+                };
+                String saved = sitePerm(host, "location");
+                if ("allow".equals(saved)) { allow.run(); return; }
+                if ("block".equals(saved)) { cb.invoke(origin, false, false); return; }
+                CheckBox remember = rememberBox();
+                new AlertDialog.Builder(MainActivity.this).setMessage(f("{0} wants to know your location.", host)).setView(wrap(remember))
+                        .setPositiveButton(t("Allow"), (d, w) -> { if (remember.isChecked()) setSitePerm(host, "location", "allow"); allow.run(); })
+                        .setNegativeButton(t("Block"), (d, w) -> { if (remember.isChecked()) setSitePerm(host, "location", "block"); cb.invoke(origin, false, false); }).show();
             }
         });
 
@@ -865,7 +873,22 @@ public class MainActivity extends Activity {
         address.clearFocus();
         ((InputMethodManager) getSystemService(INPUT_METHOD_SERVICE)).hideSoftInputFromWindow(address.getWindowToken(), 0);
     }
+    // search shortcuts, same as the desktop app: "yt cats", "w Jerusalem", "maps pizza"
+    private static final String[][] SHORTCUTS = {
+            {"yt", "https://m.youtube.com/results?search_query=%s"}, {"w", "https://en.m.wikipedia.org/w/index.php?search=%s"}, {"wiki", "https://en.m.wikipedia.org/w/index.php?search=%s"},
+            {"wh", "https://he.m.wikipedia.org/w/index.php?search=%s"}, {"g", "https://www.google.com/search?q=%s"}, {"ddg", "https://duckduckgo.com/?q=%s"}, {"b", "https://search.brave.com/search?q=%s"},
+            {"maps", "https://www.google.com/maps/search/%s"}, {"img", "https://duckduckgo.com/?ia=images&iax=images&q=%s"}, {"news", "https://duckduckgo.com/?ia=news&iar=news&q=%s"},
+            {"gh", "https://github.com/search?q=%s"}, {"tr", "https://translate.google.com/?sl=auto&tl=en&text=%s"}, {"he", "https://translate.google.com/?sl=auto&tl=iw&text=%s"},
+            {"amz", "https://www.amazon.com/s?k=%s"}, {"so", "https://stackoverflow.com/search?q=%s"}, {"mdn", "https://developer.mozilla.org/en-US/search?q=%s"}, {"npm", "https://www.npmjs.com/search?q=%s"},
+    };
+    private static String shortcutUrl(String text) {
+        int sp = text.indexOf(' '); if (sp < 1) return null;
+        String k = text.substring(0, sp).toLowerCase(Locale.ROOT), q = text.substring(sp + 1).trim(); if (q.isEmpty()) return null;
+        for (String[] s : SHORTCUTS) if (s[0].equals(k)) { try { return s[1].replace("%s", URLEncoder.encode(q, "UTF-8").replace("+", "%20")); } catch (Exception e) { return null; } }
+        return null;
+    }
     private String toUrl(String text) {
+        String sc = shortcutUrl(text); if (sc != null) return sc;
         if (text.matches("(?i)^(https?|about|data|view-source):.*")) return text;
         if (!text.contains(" ") && (text.matches("^[\\w.-]+\\.[a-zA-Z]{2,}(:\\d+)?(/.*)?$") || text.matches("^localhost(:\\d+)?(/.*)?$") || text.matches("^\\d{1,3}(\\.\\d{1,3}){3}(:\\d+)?(/.*)?$"))) return "https://" + text;
         return searchUrl(text);
@@ -961,14 +984,16 @@ public class MainActivity extends Activity {
             es.sort((a, c) -> c.getValue() - a.getValue());
             for (java.util.Map.Entry<String, Integer> e : es) { if (top.size() >= 12) break; if (!hostsUsed.add(e.getKey())) continue; top.add(new String[]{"https://" + e.getKey() + "/", e.getKey().replaceFirst("^www\\.", "")}); }
         } catch (Exception ignored) { }
+        java.util.Set<String> hidden = prefs.getStringSet("hiddenTiles", new HashSet<>());
         for (String[] s : top) {
-            String host = Uri.parse(s[0]).getHost(); if (host == null || host.isEmpty()) continue;
+            String host = Uri.parse(s[0]).getHost(); if (host == null || host.isEmpty() || hidden.contains(host)) continue;
             String letter = host.replaceFirst("^www\\.", "").substring(0, 1).toUpperCase(Locale.ROOT);
             String name = TextUtils.isEmpty(s[1]) ? host.replaceFirst("^www\\.", "") : s[1];
-            tiles.append("<a class=t href=\"").append(esc(s[0])).append("\"><span><img src=\"https://icons.duckduckgo.com/ip3/").append(esc(host)).append(".ico\" alt=\"\" onerror=\"this.remove()\"><em>").append(esc(letter)).append("</em></span><b>").append(esc(name)).append("</b></a>");
+            tiles.append("<a class=t href=\"").append(esc(s[0])).append("\"><s onclick=\"event.preventDefault();event.stopPropagation();location.href='noam://hide?h=").append(esc(host)).append("'\">✕</s><span><img src=\"https://icons.duckduckgo.com/ip3/").append(esc(host)).append(".ico\" alt=\"\" onerror=\"this.remove()\"><em>").append(esc(letter)).append("</em></span><b>").append(esc(name)).append("</b></a>");
         }
         boolean dk = darkUi || priv;
-        String bg = priv ? "linear-gradient(160deg,#1B1330,#2A1650)" : dk ? "linear-gradient(160deg,#151229,#211A45)" : "linear-gradient(160deg,#FBFAFF,#EEE9FF)";
+        int bgi = Math.max(0, Math.min(BACKGROUNDS.length - 1, prefs.getInt("startBg", 0)));
+        String bg = priv ? "linear-gradient(160deg,#1B1330,#2A1650)" : BACKGROUNDS[bgi][dk ? 2 : 1];
         String fg = dk ? "#EDEAFB" : "#1C1835", tile = dk ? "rgba(255,255,255,.08)" : "#FFFFFF", sub = dk ? "#A9A3C9" : "#6E6890";
         int hr = Calendar.getInstance().get(Calendar.HOUR_OF_DAY);
         String hello = t(hr < 5 ? "Good night" : hr < 12 ? "Good morning" : hr < 17 ? "Good afternoon" : hr < 21 ? "Good evening" : "Good night");
@@ -977,6 +1002,7 @@ public class MainActivity extends Activity {
                 : "🛡 " + f("{0} ads and trackers blocked so far", String.format(Locale.getDefault(), "%,d", totalBlocked.get()));
         String engine = searchUrl("").replace("\"", "");
         String links = "<div class=l><a href='noam://bookmarks'>⭐ " + esc(t("Bookmarks")) + "</a><a href='noam://history'>🕘 " + esc(t("History")) + "</a>"
+                + "<a href='#' onclick=\"document.body.classList.toggle('edit');return false\">✏️ " + esc(t("Edit")) + "</a><a href='noam://customize'>🎨 " + esc(t("Background")) + "</a>"
                 + (vault.signedIn() ? "" : "<a href='noam://account'>☁️ " + esc(t("Sign in")) + "</a>") + "</div>";
         return "<!doctype html><html dir='" + (T.hebrew ? "rtl" : "ltr") + "'><head><meta name=viewport content='width=device-width,initial-scale=1'><meta name=color-scheme content='" + (dk ? "dark" : "light") + "'><title>" + esc(t(priv ? "Private tab" : "New tab")) + "</title><style>"
                 + "*{box-sizing:border-box}html{min-height:100%;background:" + bg + "}body{margin:0;font-family:system-ui,sans-serif;color:" + fg + ";display:flex;flex-direction:column;align-items:center;padding:9vh 18px 30px;min-height:100vh}"
@@ -990,6 +1016,7 @@ public class MainActivity extends Activity {
                 + ".t span{position:relative;width:56px;height:56px;border-radius:18px;background:" + tile + ";display:grid;place-items:center;box-shadow:0 3px 12px rgba(60,40,140," + (dk ? ".3" : ".10") + ")}"
                 + ".t span img{width:28px;height:28px;border-radius:6px;position:relative;z-index:1;background:" + tile + "}.t span em{position:absolute;font-style:normal;font-weight:800;font-size:20px;color:" + ACCENT + "}"
                 + ".t b{font-weight:500;font-size:12px;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}"
+                + ".t{position:relative}.t s{display:none;position:absolute;top:-6px;right:6px;z-index:3;width:22px;height:22px;border-radius:50%;background:#E5484D;color:#fff;font:700 12px/22px system-ui;text-align:center;text-decoration:none}body.edit .t s{display:block}body.edit .t span{animation:w .3s infinite alternate}@keyframes w{from{transform:rotate(-3deg)}to{transform:rotate(3deg)}}"
                 + "p{color:" + sub + ";margin:26px 0 0;text-align:center;font-size:13px;max-width:420px}"
                 + ".l{display:flex;gap:10px;margin-top:18px;flex-wrap:wrap;justify-content:center}.l a{color:inherit;text-decoration:none;background:" + tile + ";padding:10px 16px;border-radius:99px;font-size:14px;box-shadow:0 2px 8px rgba(60,40,140,.08)}"
                 + "</style></head><body><div class=logo>Noam<i>Browser</i></div><h1>" + esc(hello) + "</h1>"
@@ -1206,6 +1233,7 @@ public class MainActivity extends Activity {
         }
         if (vault.signedIn()) tiles.add(new Object[]{"💻", t("Other devices"), (Runnable) this::showRemoteTabs});
         tiles.add(new Object[]{"☁️", vault.signedIn() ? vault.user : t("Sign in"), (Runnable) this::showAccount});
+        tiles.add(new Object[]{"🔐", t("Site settings"), (Runnable) this::siteSettings});
         tiles.add(new Object[]{"⚙️", t("Settings"), (Runnable) this::showSettings});
         LinearLayout row = null;
         for (int i = 0; i < tiles.size(); i++) {
@@ -1316,6 +1344,55 @@ public class MainActivity extends Activity {
                 .setMessage((on ? vpn.detail + "\n\n" : "") + t("The VPN hides your real location and IP address from the sites you visit, and encrypts your traffic on public Wi-Fi. It uses Cloudflare WARP, it’s free, and it only covers NoamBrowser, not your other apps."))
                 .setPositiveButton(t(on ? "Turn off" : "Turn on"), (d, w) -> toggleVpn())
                 .setNegativeButton(t("Close"), null).show();
+    }
+
+    // ------------------------------------------------------------------ site settings: remembered permissions and sites with blocking turned off
+    private JSONObject perms() { try { return new JSONObject(prefs.getString("sitePerms", "{}")); } catch (Exception e) { return new JSONObject(); } }
+    private String sitePerm(String host, String kind) { JSONObject o = perms().optJSONObject(host); return o == null ? null : o.optString(kind, null); }
+    private void setSitePerm(String host, String kind, String v) {
+        try { JSONObject all = perms(); JSONObject o = all.optJSONObject(host); if (o == null) o = new JSONObject(); if (v == null) o.remove(kind); else o.put(kind, v); if (o.length() == 0) all.remove(host); else all.put(host, o); prefs.edit().putString("sitePerms", all.toString()).apply(); } catch (Exception ignored) { }
+    }
+    private CheckBox rememberBox() { CheckBox c = new CheckBox(this); c.setText(t("Remember my choice for this site")); c.setChecked(true); return c; }
+    private View wrap(View v) { FrameLayout f = new FrameLayout(this); f.setPadding(dp(20), dp(4), dp(20), 0); f.addView(v); return f; }
+    private String permLabel(String kind, String v) {
+        String k = t(kind.equals("location") ? "Location" : kind.equals("camera") ? "Camera" : kind.equals("mic") ? "Microphone" : "Camera and microphone");
+        return k + ": " + t(v.equals("allow") ? "Allowed" : "Blocked");
+    }
+    private void siteSettings() {
+        final List<String[]> rows = new ArrayList<>(); List<String> labels = new ArrayList<>();
+        JSONObject all = perms(); JSONArray names = all.names();
+        for (int i = 0; names != null && i < names.length(); i++) {
+            String host = names.optString(i); JSONObject o = all.optJSONObject(host); JSONArray ks = o == null ? null : o.names();
+            for (int k = 0; ks != null && k < ks.length(); k++) { rows.add(new String[]{"perm", host, ks.optString(k)}); labels.add(host + "\n     " + permLabel(ks.optString(k), o.optString(ks.optString(k)))); }
+        }
+        for (String h : new java.util.TreeSet<>(allowSites)) { rows.add(new String[]{"ads", h, ""}); labels.add(h + "\n     🛡 " + t("Ad blocking off")); }
+        if (rows.isEmpty()) { new AlertDialog.Builder(this).setTitle("⚙️ " + t("Site settings")).setMessage(t("Nothing saved yet. When a site asks for your camera, microphone or location, NoamBrowser remembers your answer here.")).setPositiveButton(t("OK"), null).show(); return; }
+        listDialog("⚙️ " + t("Site settings") + " · " + t("tap to reset"), labels, pos -> {
+            String[] r = rows.get(pos);
+            if (r[0].equals("perm")) setSitePerm(r[1], r[2], null);
+            else { allowSites.remove(r[1]); prefs.edit().putStringSet("adAllow", new HashSet<>(allowSites)).apply(); }
+            toast(t("Reset")); siteSettings();
+        }, null);
+    }
+
+    // ------------------------------------------------------------------ start page: background and hidden sites
+    private static final String[][] BACKGROUNDS = {
+            {"Lavender", "linear-gradient(160deg,#FBFAFF,#EEE9FF)", "linear-gradient(160deg,#151229,#211A45)"},
+            {"Sunset", "linear-gradient(160deg,#FFF4EC,#FFD9E2)", "linear-gradient(160deg,#2A1426,#3B1A2C)"},
+            {"Ocean", "linear-gradient(160deg,#EAF6FF,#D3ECFF)", "linear-gradient(160deg,#0D1B2A,#13304A)"},
+            {"Forest", "linear-gradient(160deg,#EEF8F0,#D6F0DC)", "linear-gradient(160deg,#0F1F17,#173326)"},
+            {"Sand", "linear-gradient(160deg,#FBF7EF,#F1E6D2)", "linear-gradient(160deg,#1F1A12,#2E2619)"},
+            {"Plain", "#FFFFFF", "#121212"},
+    };
+    private void customizeStart() {
+        String[] names = new String[BACKGROUNDS.length + 1];
+        for (int i = 0; i < BACKGROUNDS.length; i++) names[i] = "🎨 " + t(BACKGROUNDS[i][0]);
+        names[BACKGROUNDS.length] = "👁 " + t("Show hidden sites again");
+        new AlertDialog.Builder(this).setTitle(t("Customize the start page")).setItems(names, (d, w) -> {
+            if (w < BACKGROUNDS.length) prefs.edit().putInt("startBg", w).apply();
+            else prefs.edit().remove("hiddenTiles").apply();
+            for (Tab x : tabs) if (isStart(x) && x.url.startsWith(START)) openStart(x);
+        }).show();
     }
 
     private void tabsMenu() {
@@ -1966,13 +2043,19 @@ public class MainActivity extends Activity {
         if (mic) android.add(Manifest.permission.RECORD_AUDIO);
         if (!cam && !mic) { req.grant(req.getResources()); return; }
         String what = t(cam && mic ? "camera and microphone" : cam ? "camera" : "microphone");
-        new AlertDialog.Builder(this).setMessage(f("{0} wants to use your {1}.", req.getOrigin().getHost(), what))
-                .setPositiveButton(t("Allow"), (d, w) -> {
-                    List<String> need = new ArrayList<>(); for (String p : android) if (!has(p)) need.add(p);
-                    if (need.isEmpty()) req.grant(req.getResources());
-                    else { pendingPerm = req; requestPermissions(need.toArray(new String[0]), REQ_MEDIA); }
-                })
-                .setNegativeButton(t("Block"), (d, w) -> req.deny()).setOnCancelListener(d -> req.deny()).show();
+        final String host = req.getOrigin().getHost(), kind = cam && mic ? "cammic" : cam ? "camera" : "mic";
+        Runnable allow = () -> {
+            List<String> need = new ArrayList<>(); for (String p : android) if (!has(p)) need.add(p);
+            if (need.isEmpty()) req.grant(req.getResources());
+            else { pendingPerm = req; requestPermissions(need.toArray(new String[0]), REQ_MEDIA); }
+        };
+        String saved = sitePerm(host, kind);
+        if ("allow".equals(saved)) { allow.run(); return; }
+        if ("block".equals(saved)) { req.deny(); return; }
+        CheckBox remember = rememberBox();
+        new AlertDialog.Builder(this).setMessage(f("{0} wants to use your {1}.", host, what)).setView(wrap(remember))
+                .setPositiveButton(t("Allow"), (d, w) -> { if (remember.isChecked()) setSitePerm(host, kind, "allow"); allow.run(); })
+                .setNegativeButton(t("Block"), (d, w) -> { if (remember.isChecked()) setSitePerm(host, kind, "block"); req.deny(); }).setOnCancelListener(d -> req.deny()).show();
     }
 
     @Override

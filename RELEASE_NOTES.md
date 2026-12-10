@@ -1,6 +1,13 @@
 # NoamBrowser 3.5 ✅ Your to-dos, notes and links everywhere
 
+## 🔎 Search shortcuts (computer and phone)
+Type a shortcut, a space and your search in the address bar:
+`yt` YouTube · `w` Wikipedia · `wh` Hebrew Wikipedia · `g` Google · `maps` Google Maps · `img` images · `news` news · `tr` translate to English · `he` translate to Hebrew · `gh` GitHub · `so` Stack Overflow · `mdn` MDN · `npm` npm · `amz` Amazon.
+For example `yt lofi music` or `maps pizza beit shemesh`. The full list is in Settings.
+
 ## 📱 Android
+- **Site settings** 🔐: NoamBrowser remembers when you allow or block a site's camera, microphone or location, so it doesn't ask every time. See and reset everything in Menu → Site settings, along with the sites where you turned ad blocking off.
+- **Make the start page yours** 🎨: pick a background (Lavender, Sunset, Ocean, Forest, Sand or Plain), and tap ✏️ Edit to hide sites you don't want there.
 - **Built-in VPN** 🛡: one tap and NoamBrowser's traffic goes through Cloudflare WARP, the same free VPN as on your computer. It hides your real location and IP address from websites and encrypts your traffic on public Wi-Fi. It covers only NoamBrowser, not your other apps. Turn it on from the menu, the "VPN" badge, or the new **VPN tile** in Quick Settings.
 - **To-dos ✅ and site notes 📝 that sync** with your computer. Add a to-do on your phone and it's on your computer, or the other way round. When you visit a site you wrote a note about, NoamBrowser shows it.
 - **Home-screen search widget:** a search bar on your home screen, with a 🎤 microphone for voice search.

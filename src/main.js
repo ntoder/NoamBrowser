@@ -897,9 +897,22 @@ function setSettings(patch) {
   return pub;
 }
 
+// search shortcuts: type a keyword, a space and your search ("yt cats", "w Jerusalem", "maps pizza")
+const SEARCH_SHORTCUTS = {
+  yt: 'https://www.youtube.com/results?search_query=%s', w: 'https://en.wikipedia.org/w/index.php?search=%s', wiki: 'https://en.wikipedia.org/w/index.php?search=%s',
+  wh: 'https://he.wikipedia.org/w/index.php?search=%s', g: 'https://www.google.com/search?q=%s', ddg: 'https://duckduckgo.com/?q=%s', b: 'https://search.brave.com/search?q=%s',
+  maps: 'https://www.google.com/maps/search/%s', img: 'https://duckduckgo.com/?ia=images&iax=images&q=%s', news: 'https://duckduckgo.com/?ia=news&iar=news&q=%s',
+  gh: 'https://github.com/search?q=%s', tr: 'https://translate.google.com/?sl=auto&tl=en&text=%s', he: 'https://translate.google.com/?sl=auto&tl=iw&text=%s',
+  amz: 'https://www.amazon.com/s?k=%s', so: 'https://stackoverflow.com/search?q=%s', mdn: 'https://developer.mozilla.org/en-US/search?q=%s', npm: 'https://www.npmjs.com/search?q=%s',
+};
+function shortcutUrl(t) {
+  const m = /^(\S+)\s+(.+)$/.exec(t); const k = m && m[1].toLowerCase();
+  return m && SEARCH_SHORTCUTS[k] ? SEARCH_SHORTCUTS[k].replace('%s', encodeURIComponent(m[2].trim())) : null;
+}
 function resolveInput(text) {
   const t = text.trim();
   if (!t) return null;
+  const sc = shortcutUrl(t); if (sc) return sc;
   if (/^(https?|noam|about|view-source|file|data):/i.test(t)) return t;
   // a file or folder on this computer: /home/…, ~/…, C:\…, \\server\share
   if (/^([a-z]:[\\/]|\\\\|~[\\/]|~$|\/)/i.test(t)) {
