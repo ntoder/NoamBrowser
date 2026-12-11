@@ -10,3 +10,8 @@ const fn = src.slice(start, end + 2);
 const out = path.join(__dirname, '..', 'android', 'app', 'src', 'main', 'assets', 'youtube.js');
 fs.writeFileSync(out, '(' + fn + ')();\n');
 console.log('youtube.js', fs.statSync(out).size, 'bytes');
+
+// assets/zmanim.js — the same zmanim and Hebrew-date code the desktop new-tab page uses
+const zOut = path.join(__dirname, '..', 'android', 'app', 'src', 'main', 'assets', 'zmanim.js');
+fs.copyFileSync(path.join(__dirname, '..', 'src', 'assets', 'zmanim.js'), zOut);
+console.log('zmanim.js', fs.statSync(zOut).size, 'bytes');

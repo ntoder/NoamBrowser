@@ -440,7 +440,8 @@ urlInput.addEventListener('input', async () => {
   if (urlInput.value !== typed) return;
   const eng = state.engines[state.settings.searchEngine] || { name: 'DuckDuckGo' };
   const looksUrl = /^[\w-]+(\.[\w-]+)+(:\d+)?(\/\S*)?$/.test(q) || /^(https?|noam):/.test(q) || /^localhost/.test(q);
-  const first = looksUrl ? { kind: 'go', title: q, url: q } : { kind: 'search', title: q, url: q, sub: `Search with ${eng.name}` };
+  let first = looksUrl ? { kind: 'go', title: q, url: q } : { kind: 'search', title: q, url: q, sub: `Search with ${eng.name}` };
+  if (results[0] && results[0].kind === 'shortcut') { const s = results.shift(); first = { kind: 'search', title: s.title, url: s.url, sub: 'Search shortcut ⚡' }; }
   sgItems = [first, ...results.map((r) => ({ ...r, fill: r.url }))];
   sgSel = 0;
   const calc = window.hooks && window.hooks.calc ? await window.hooks.calc(q) : null;

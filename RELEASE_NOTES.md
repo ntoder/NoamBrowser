@@ -4,9 +4,14 @@
 Type a shortcut, a space and your search in the address bar:
 `yt` YouTube · `w` Wikipedia · `wh` Hebrew Wikipedia · `g` Google · `maps` Google Maps · `img` images · `news` news · `tr` translate to English · `he` translate to Hebrew · `gh` GitHub · `so` Stack Overflow · `mdn` MDN · `npm` npm · `amz` Amazon.
 For example `yt lofi music` or `maps pizza beit shemesh`. The full list is in Settings.
+As you type, the address bar shows which site you're about to search.
 
 ## 📱 Android
 - **Site settings** 🔐: NoamBrowser remembers when you allow or block a site's camera, microphone or location, so it doesn't ask every time. See and reset everything in Menu → Site settings, along with the sites where you turned ad blocking off.
+- **Zmanim on the start page** 🕯: today's Hebrew date and zmanim (netz, sof zman Shema and Tefila, chatzot, mincha, plag, candle lighting on Friday, shkia, tzeit), with the next one highlighted. Pick your city from Jerusalem, Beit Shemesh, Bnei Brak and more, or turn it off, from 🎨 Background.
+- **Instant answers** 🧮: type a sum (`12*7+3`) or a unit (`5 miles to km`, `100 c`, `70 kg`) in the address bar, and the answer appears right away. Tap it to copy.
+- **Undo close tab** ↩: an Undo button appears right after you close a tab, and Menu → Recently closed brings back older ones. Private tabs are never remembered.
+- **Data saver**: a setting that stops pictures loading, for when you're on mobile data.
 - **Make the start page yours** 🎨: pick a background (Lavender, Sunset, Ocean, Forest, Sand or Plain), and tap ✏️ Edit to hide sites you don't want there.
 - **Built-in VPN** 🛡: one tap and NoamBrowser's traffic goes through Cloudflare WARP, the same free VPN as on your computer. It hides your real location and IP address from websites and encrypts your traffic on public Wi-Fi. It covers only NoamBrowser, not your other apps. Turn it on from the menu, the "VPN" badge, or the new **VPN tile** in Quick Settings.
 - **To-dos ✅ and site notes 📝 that sync** with your computer. Add a to-do on your phone and it's on your computer, or the other way round. When you visit a site you wrote a note about, NoamBrowser shows it.

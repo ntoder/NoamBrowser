@@ -433,9 +433,12 @@ function topSites(n = 8) {
   return [...bySite.values()].sort((a, b) => b.score - a.score).slice(0, n);
 }
 function suggest(q) {
+  const raw = q.trim();
   q = q.toLowerCase().trim();
   if (!q) return [];
   const out = []; const seen = new Set();
+  const sc = shortcutUrl(raw);
+  if (sc) { const k = raw.split(/\s+/)[0].toLowerCase(); out.push({ url: sc, title: `Search ${SHORTCUT_NAMES[k] || k} for “${raw.slice(raw.indexOf(' ') + 1).trim()}”`, kind: 'shortcut' }); seen.add(sc); }
   const push = (x, kind) => { if (seen.has(x.url) || out.length >= 7) return; seen.add(x.url); out.push({ url: x.url, title: x.title, favicon: x.favicon, kind }); };
   for (const b of bookmarks.get('items')) if (b.url.toLowerCase().includes(q) || (b.title || '').toLowerCase().includes(q)) push(b, 'bookmark');
   const hist = history.get('items');
@@ -905,6 +908,7 @@ const SEARCH_SHORTCUTS = {
   gh: 'https://github.com/search?q=%s', tr: 'https://translate.google.com/?sl=auto&tl=en&text=%s', he: 'https://translate.google.com/?sl=auto&tl=iw&text=%s',
   amz: 'https://www.amazon.com/s?k=%s', so: 'https://stackoverflow.com/search?q=%s', mdn: 'https://developer.mozilla.org/en-US/search?q=%s', npm: 'https://www.npmjs.com/search?q=%s',
 };
+const SHORTCUT_NAMES = { yt: 'YouTube', w: 'Wikipedia', wiki: 'Wikipedia', wh: 'Hebrew Wikipedia', g: 'Google', ddg: 'DuckDuckGo', b: 'Brave', maps: 'Google Maps', img: 'Images', news: 'News', gh: 'GitHub', tr: 'Translate (to English)', he: 'Translate (to Hebrew)', amz: 'Amazon', so: 'Stack Overflow', mdn: 'MDN', npm: 'npm' };
 function shortcutUrl(t) {
   const m = /^(\S+)\s+(.+)$/.exec(t); const k = m && m[1].toLowerCase();
   return m && SEARCH_SHORTCUTS[k] ? SEARCH_SHORTCUTS[k].replace('%s', encodeURIComponent(m[2].trim())) : null;

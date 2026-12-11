@@ -516,8 +516,31 @@ public class MainActivity extends Activity {
         if (tb == cur) { cur = null; show(tb); toast(t("This page stopped working, so NoamBrowser reloaded it.")); }
     }
 
+    private final List<String[]> closed = new ArrayList<>(); // url, title — never private tabs
+    private TextView undoBar;
+    private void showUndo(String[] gone) {
+        if (undoBar == null) {
+            undoBar = new TextView(this); undoBar.setTextColor(0xFFFFFFFF); undoBar.setTextSize(14); undoBar.setPadding(dp(18), dp(12), dp(18), dp(12));
+            android.graphics.drawable.GradientDrawable g = new android.graphics.drawable.GradientDrawable(); g.setColor(0xF0302A4A); g.setCornerRadius(dp(24)); undoBar.setBackground(g);
+            undoBar.setElevation(dp(6));
+        }
+        if (undoBar.getParent() != null) ((ViewGroup) undoBar.getParent()).removeView(undoBar);
+        undoBar.setText(t("Tab closed") + "   ·   ↩ " + t("Undo"));
+        undoBar.setOnClickListener(v -> { content.removeView(undoBar); closed.remove(gone); newTab(gone[0], false, true); });
+        FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
+        lp.bottomMargin = dp(16); content.addView(undoBar, lp);
+        final TextView bar = undoBar; ui.removeCallbacks(hideUndo); hideUndo = () -> { if (bar.getParent() != null) ((ViewGroup) bar.getParent()).removeView(bar); }; ui.postDelayed(hideUndo, 4500);
+    }
+    private Runnable hideUndo = () -> { };
+    private void showClosed() {
+        if (closed.isEmpty()) { toast(t("No recently closed tabs")); return; }
+        List<String> labels = new ArrayList<>(); for (int k = closed.size() - 1; k >= 0; k--) labels.add((TextUtils.isEmpty(closed.get(k)[1]) ? closed.get(k)[0] : closed.get(k)[1]) + "\n" + closed.get(k)[0]);
+        listDialog("↩ " + t("Recently closed"), labels, pos -> { String[] g = closed.remove(closed.size() - 1 - pos); newTab(g[0], false, true); }, null);
+    }
+
     private void closeTab(Tab tb) {
         int i = tabs.indexOf(tb);
+        if (!tb.priv && !isStart(tb) && !TextUtils.isEmpty(tb.url)) { String[] g = {tb.url, tb.title}; closed.add(g); if (closed.size() > 25) closed.remove(0); if (tabs.size() > 1) ui.post(() -> showUndo(g)); }
         tabs.remove(tb);
         content.removeView(tb.wv);
         tb.wv.stopLoading();
@@ -602,6 +625,7 @@ public class MainActivity extends Activity {
         s.setMediaPlaybackRequiresUserGesture(true);
         s.setSupportMultipleWindows(true);
         s.setJavaScriptCanOpenWindowsAutomatically(false);
+        s.setBlockNetworkImage(prefs.getBoolean("noImages", false));
         s.setLoadWithOverviewMode(true);
         s.setUseWideViewPort(true);
         s.setBuiltInZoomControls(true);
@@ -637,6 +661,7 @@ public class MainActivity extends Activity {
                     String what = u.getSchemeSpecificPart().replace("/", "");
                     if (what.equals("account")) showAccount(); else if (what.equals("bookmarks")) showBookmarks(""); else if (what.equals("history")) showHistory();
                     else if (what.equals("customize")) customizeStart();
+                    else if (what.equals("zmanim")) pickCity();
                     else if (what.startsWith("hide")) { String h = u.getQueryParameter("h"); if (h != null) { java.util.Set<String> hid = new HashSet<>(prefs.getStringSet("hiddenTiles", new HashSet<>())); hid.add(h); prefs.edit().putStringSet("hiddenTiles", hid).apply(); openStart(tb); } }
                     return true;
                 }
@@ -881,6 +906,80 @@ public class MainActivity extends Activity {
             {"gh", "https://github.com/search?q=%s"}, {"tr", "https://translate.google.com/?sl=auto&tl=en&text=%s"}, {"he", "https://translate.google.com/?sl=auto&tl=iw&text=%s"},
             {"amz", "https://www.amazon.com/s?k=%s"}, {"so", "https://stackoverflow.com/search?q=%s"}, {"mdn", "https://developer.mozilla.org/en-US/search?q=%s"}, {"npm", "https://www.npmjs.com/search?q=%s"},
     };
+    private static String shortcutName(String k) {
+        switch (k) {
+            case "yt": return "YouTube"; case "w": case "wiki": return "Wikipedia"; case "wh": return "ויקיפדיה"; case "g": return "Google"; case "ddg": return "DuckDuckGo";
+            case "b": return "Brave"; case "maps": return "Google Maps"; case "img": return "Images"; case "news": return "News"; case "gh": return "GitHub";
+            case "tr": return "Translate → English"; case "he": return "Translate → עברית"; case "amz": return "Amazon"; case "so": return "Stack Overflow"; case "mdn": return "MDN"; case "npm": return "npm";
+        }
+        return k;
+    }
+
+    // ---------------- instant answers in the address bar: sums and unit conversions
+    private static String num(double v) {
+        if (Double.isNaN(v) || Double.isInfinite(v)) return null;
+        if (Math.abs(v - Math.rint(v)) < 1e-9 && Math.abs(v) < 1e15) return String.format(Locale.ROOT, "%,d", (long) Math.rint(v));
+        String r = String.format(Locale.ROOT, "%,.6f", v).replaceAll("0+$", "").replaceAll("\\.$", "");
+        return r;
+    }
+    private static final class Calc {
+        final String s; int i = 0; Calc(String s) { this.s = s; }
+        double parse() { double v = expr(); if (i < s.length()) throw new RuntimeException(); return v; }
+        double expr() { double v = term(); while (i < s.length()) { char c = s.charAt(i); if (c == '+') { i++; v += term(); } else if (c == '-') { i++; v -= term(); } else break; } return v; }
+        double term() { double v = power(); while (i < s.length()) { char c = s.charAt(i); if (c == '*') { i++; v *= power(); } else if (c == '/') { i++; v /= power(); } else if (c == '%') { i++; v = v / 100 * (i < s.length() && (Character.isDigit(s.charAt(i)) || s.charAt(i) == '(') ? power() : 1); } else break; } return v; }
+        double power() { double b = unary(); if (i < s.length() && s.charAt(i) == '^') { i++; return Math.pow(b, power()); } return b; }
+        double unary() { if (i < s.length() && s.charAt(i) == '-') { i++; return -unary(); } if (i < s.length() && s.charAt(i) == '+') { i++; return unary(); } return atom(); }
+        double atom() {
+            if (i < s.length() && s.charAt(i) == '(') { i++; double v = expr(); if (i >= s.length() || s.charAt(i) != ')') throw new RuntimeException(); i++; return v; }
+            if (s.startsWith("sqrt(", i)) { i += 4; return Math.sqrt(atom()); }
+            if (s.startsWith("pi", i)) { i += 2; return Math.PI; }
+            int st = i; while (i < s.length() && (Character.isDigit(s.charAt(i)) || s.charAt(i) == '.')) i++;
+            if (st == i) throw new RuntimeException(); return Double.parseDouble(s.substring(st, i));
+        }
+    }
+    static String calcAnswer(String q) {
+        String e = q.replace(" ", "").replace(",", "").replace("×", "*").replace("x", "*").replace("÷", "/").replace("−", "-").replace("**", "^");
+        if (e.startsWith("=")) e = e.substring(1);
+        String bare = e.replace("sqrt(", "(").replace("pi", "3");
+        if (!bare.matches("[0-9.+\\-*/%^()]+") || !bare.matches(".*\\d.*") || !e.matches(".*([+*/%^]|\\d-|\\)-|sqrt|pi).*") || e.matches("0\\d.*")) return null;
+        try { String r = num(new Calc(e).parse()); return r == null ? null : r; } catch (Exception ex) { return null; }
+    }
+    private static final String[][] UNITS = { // name, kind, factor to base unit, default partner
+            {"km", "len", "1000", "mi"}, {"m", "len", "1", "ft"}, {"cm", "len", "0.01", "in"}, {"mm", "len", "0.001", "in"}, {"mi", "len", "1609.344", "km"}, {"ft", "len", "0.3048", "m"},
+            {"in", "len", "0.0254", "cm"}, {"yd", "len", "0.9144", "m"}, {"kg", "mass", "1", "lb"}, {"g", "mass", "0.001", "oz"}, {"lb", "mass", "0.45359237", "kg"}, {"oz", "mass", "0.028349523", "g"},
+            {"l", "vol", "1", "gal"}, {"ml", "vol", "0.001", "cup"}, {"gal", "vol", "3.785411784", "l"}, {"cup", "vol", "0.2365882", "ml"}, {"c", "temp", "1", "f"}, {"f", "temp", "1", "c"},
+            {"kmh", "speed", "1", "mph"}, {"mph", "speed", "1.609344", "kmh"},
+    };
+    private static String unitOf(String u) {
+        u = u.toLowerCase(Locale.ROOT).replace("°", "").replace("/", "");
+        switch (u) {
+            case "kms": case "kilometer": case "kilometers": case "kilometre": case "kilometres": case "קמ": case "ק\"מ": return "km";
+            case "meter": case "meters": case "metre": case "metres": case "מטר": return "m";
+            case "centimeter": case "centimeters": case "סמ": case "ס\"מ": return "cm";
+            case "mile": case "miles": return "mi"; case "foot": case "feet": return "ft"; case "inch": case "inches": return "in"; case "yard": case "yards": return "yd";
+            case "kilo": case "kilos": case "kilogram": case "kilograms": case "קילו": case "קג": case "ק\"ג": return "kg";
+            case "gram": case "grams": case "גרם": return "g"; case "lbs": case "pound": case "pounds": return "lb"; case "ounce": case "ounces": return "oz";
+            case "liter": case "liters": case "litre": case "litres": case "ליטר": return "l"; case "gallon": case "gallons": return "gal"; case "cups": return "cup";
+            case "celsius": return "c"; case "fahrenheit": return "f"; case "kph": case "kmph": return "kmh";
+        }
+        return u;
+    }
+    static String unitAnswer(String q) {
+        java.util.regex.Matcher m = java.util.regex.Pattern.compile("^(-?[\\d.,]+)\\s*([^\\s\\d]+?)(?:\\s+(?:to|in|into|ל|ב|=)\\s*([^\\s\\d]+))?$", java.util.regex.Pattern.CASE_INSENSITIVE).matcher(q.trim());
+        if (!m.find()) return null;
+        String[] from = null, to = null; String fu = unitOf(m.group(2));
+        for (String[] u : UNITS) if (u[0].equals(fu)) from = u;
+        if (from == null) return null;
+        String tu = m.group(3) != null ? unitOf(m.group(3)) : from[3];
+        for (String[] u : UNITS) if (u[0].equals(tu)) to = u;
+        if (to == null || !to[1].equals(from[1]) || to == from) return null;
+        double v; try { v = Double.parseDouble(m.group(1).replace(",", "")); } catch (Exception e) { return null; }
+        double r = from[1].equals("temp") ? (from[0].equals("c") ? v * 9 / 5 + 32 : (v - 32) * 5 / 9) : v * Double.parseDouble(from[2]) / Double.parseDouble(to[2]);
+        String nice = String.format(Locale.ROOT, Math.abs(r) >= 100 ? "%,.1f" : "%,.3f", r).replaceAll("0+$", "").replaceAll("\\.$", "");
+        String lbl = to[0].equals("c") ? "°C" : to[0].equals("f") ? "°F" : to[0].equals("kmh") ? "km/h" : to[0];
+        return num(v) + " " + (from[0].equals("c") ? "°C" : from[0].equals("f") ? "°F" : from[0].equals("kmh") ? "km/h" : from[0]) + " = " + nice + " " + lbl;
+    }
+
     private static String shortcutUrl(String text) {
         int sp = text.indexOf(' '); if (sp < 1) return null;
         String k = text.substring(0, sp).toLowerCase(Locale.ROOT), q = text.substring(sp + 1).trim(); if (q.isEmpty()) return null;
@@ -911,7 +1010,13 @@ public class MainActivity extends Activity {
         q = q.trim().toLowerCase(Locale.ROOT);
         if (q.length() < 1) { if (suggest != null) suggest.dismiss(); return; }
         final List<String[]> rows = new ArrayList<>(); HashSet<String> seen = new HashSet<>();
-        for (int i = 0; i < data.bookmarks.length() && rows.size() < 3; i++) {
+        String calc = calcAnswer(q);
+        if (calc != null) rows.add(new String[]{"🧮 = " + calc, "copy:" + calc.replace(",", "")});
+        String conv = unitAnswer(q);
+        if (conv != null) rows.add(new String[]{"📏 " + conv, "copy:" + conv.substring(conv.indexOf("= ") + 2)});
+        String sc = shortcutUrl(q);
+        if (sc != null) { int sp = q.indexOf(' '); rows.add(new String[]{"⚡ " + f("Search {0} for “{1}”", shortcutName(q.substring(0, sp)), q.substring(sp + 1).trim()), sc}); }
+        for (int i = 0; i < data.bookmarks.length() && rows.size() < 3 + (calc != null ? 1 : 0) + (conv != null ? 1 : 0) + (sc != null ? 1 : 0); i++) {
             JSONObject b = data.bookmarks.optJSONObject(i); String u = b.optString("url"), ti = b.optString("title");
             if ((u.toLowerCase(Locale.ROOT).contains(q) || ti.toLowerCase(Locale.ROOT).contains(q)) && seen.add(u)) rows.add(new String[]{"★ " + ti, u});
         }
@@ -946,14 +1051,21 @@ public class MainActivity extends Activity {
     }
     private String suggestQ = ""; private Runnable suggestR = () -> { };
     private void showSuggest(final List<String[]> rows) {
-        List<String> labels = new ArrayList<>(); for (String[] r : rows) labels.add(r[0].startsWith("🔍") ? r[0] : r[0] + "\n" + r[1]);
+        List<String> labels = new ArrayList<>(); for (String[] r : rows) labels.add(r[0].startsWith("🔍") || r[0].startsWith("⚡") ? r[0] : r[1].startsWith("copy:") ? r[0] + "\n" + t("Tap to copy") : r[0] + "\n" + r[1]);
         if (suggest == null) { suggest = new ListPopupWindow(this); suggest.setAnchorView(address); suggest.setModal(false); suggest.setInputMethodMode(ListPopupWindow.INPUT_METHOD_NEEDED); }
         suggest.setAdapter(new ArrayAdapter<String>(this, android.R.layout.simple_list_item_1, labels) {
             @Override public View getView(int pos, View cv, ViewGroup parent) {
                 TextView tv = (TextView) super.getView(pos, cv, parent); tv.setTextSize(13); tv.setMaxLines(2); tv.setEllipsize(TextUtils.TruncateAt.END); return tv;
             }
         });
-        suggest.setOnItemClickListener((p, v, pos, id) -> { String u = rows.get(pos)[1]; if (!rows.get(pos)[0].startsWith("🔍")) address.setText(u); go(u); });
+        suggest.setOnItemClickListener((p, v, pos, id) -> {
+            String u = rows.get(pos)[1];
+            if (u.startsWith("copy:")) {
+                ((android.content.ClipboardManager) getSystemService(CLIPBOARD_SERVICE)).setPrimaryClip(android.content.ClipData.newPlainText("NoamBrowser", u.substring(5)));
+                toast(f("Copied {0}", u.substring(5))); suggest.dismiss(); return;
+            }
+            if (!rows.get(pos)[0].startsWith("🔍") && !rows.get(pos)[0].startsWith("⚡")) address.setText(u); go(u);
+        });
         suggest.setWidth(address.getWidth());
         suggest.show();
     }
@@ -1021,7 +1133,7 @@ public class MainActivity extends Activity {
                 + ".l{display:flex;gap:10px;margin-top:18px;flex-wrap:wrap;justify-content:center}.l a{color:inherit;text-decoration:none;background:" + tile + ";padding:10px 16px;border-radius:99px;font-size:14px;box-shadow:0 2px 8px rgba(60,40,140,.08)}"
                 + "</style></head><body><div class=logo>Noam<i>Browser</i></div><h1>" + esc(hello) + "</h1>"
                 + "<form onsubmit=\"var q=this.q.value.trim();if(q)location.href='" + esc(engine) + "'+encodeURIComponent(q);return false\"><input name=q placeholder=\"" + esc(t("Search the web")) + "\" autocomplete=off><button aria-label=go>➜</button></form>"
-                + "<div class=g>" + tiles + "</div><p>" + esc(note) + "</p>" + (priv ? "" : links) + "</body></html>";
+                + (priv ? "" : zmanimCard(dk)) + "<div class=g>" + tiles + "</div><p>" + esc(note) + "</p>" + (priv ? "" : links) + "</body></html>";
     }
 
     // ------------------------------------------------------------------ privacy report
@@ -1233,6 +1345,7 @@ public class MainActivity extends Activity {
         }
         if (vault.signedIn()) tiles.add(new Object[]{"💻", t("Other devices"), (Runnable) this::showRemoteTabs});
         tiles.add(new Object[]{"☁️", vault.signedIn() ? vault.user : t("Sign in"), (Runnable) this::showAccount});
+        tiles.add(new Object[]{"↩", t("Recently closed"), (Runnable) this::showClosed});
         tiles.add(new Object[]{"🔐", t("Site settings"), (Runnable) this::siteSettings});
         tiles.add(new Object[]{"⚙️", t("Settings"), (Runnable) this::showSettings});
         LinearLayout row = null;
@@ -1384,11 +1497,53 @@ public class MainActivity extends Activity {
             {"Sand", "linear-gradient(160deg,#FBF7EF,#F1E6D2)", "linear-gradient(160deg,#1F1A12,#2E2619)"},
             {"Plain", "#FFFFFF", "#121212"},
     };
+    // name (English, Hebrew), lat, lon, time zone, minutes before sunset for candle lighting
+    private static final String[][] CITIES = {
+            {"Jerusalem", "ירושלים", "31.769", "35.2163", "Asia/Jerusalem", "40"}, {"Beit Shemesh", "בית שמש", "31.7470", "34.9881", "Asia/Jerusalem", "30"},
+            {"Bnei Brak", "בני ברק", "32.0807", "34.8338", "Asia/Jerusalem", "20"}, {"Tel Aviv", "תל אביב", "32.0853", "34.7818", "Asia/Jerusalem", "20"},
+            {"Petah Tikva", "פתח תקווה", "32.0840", "34.8878", "Asia/Jerusalem", "20"}, {"Modi'in Illit", "מודיעין עילית", "31.9333", "35.0410", "Asia/Jerusalem", "30"},
+            {"Elad", "אלעד", "32.0522", "34.9510", "Asia/Jerusalem", "20"}, {"Haifa", "חיפה", "32.7940", "34.9896", "Asia/Jerusalem", "30"},
+            {"Beitar Illit", "ביתר עילית", "31.6969", "35.1150", "Asia/Jerusalem", "40"}, {"New York", "ניו יורק", "40.7128", "-74.0060", "America/New_York", "18"},
+            {"Lakewood", "לייקווד", "40.0821", "-74.2097", "America/New_York", "18"}, {"London", "לונדון", "51.5074", "-0.1278", "Europe/London", "18"},
+    };
+    private static String zmanimCode;
+    private String zmanimJs() {
+        if (zmanimCode == null) { try (java.io.InputStream in = getAssets().open("zmanim.js")) { zmanimCode = new String(readFully(in), "UTF-8"); } catch (Exception e) { zmanimCode = ""; } }
+        return zmanimCode;
+    }
+    private String zmanimCard(boolean dk) {
+        int ci = prefs.getInt("zmanimCity", 0); if (ci < 0 || zmanimJs().isEmpty()) return "";
+        String[] c = CITIES[Math.min(ci, CITIES.length - 1)];
+        String names = T.hebrew ? "{sunrise:'הנץ',shma:'סוף זמן ק\"ש',tefila:'סוף זמן תפילה',chatzot:'חצות',minchaGedola:'מנחה גדולה',plag:'פלג המנחה',candles:'הדלקת נרות',sunset:'שקיעה',tzeit:'צאת הכוכבים'}"
+                : "{sunrise:'Sunrise',shma:'Latest Shema',tefila:'Latest Shacharit',chatzot:'Chatzot',minchaGedola:'Mincha Gedola',plag:'Plag',candles:'Candles',sunset:'Sunset',tzeit:'Nightfall'}";
+        String tile = dk ? "rgba(255,255,255,.08)" : "#FFFFFF";
+        return "<a class=z href='noam://zmanim' id=zc style='display:none'></a><style>.z{display:block;width:100%;max-width:520px;margin-top:22px;background:" + tile + ";border-radius:20px;padding:14px 16px;color:inherit;text-decoration:none;box-shadow:0 3px 14px rgba(60,40,140," + (dk ? ".3" : ".10") + ")}"
+                + ".z .h{display:flex;justify-content:space-between;gap:8px;font-size:13px;opacity:.8}.z .h b{font-size:15px;opacity:1}.z .r{display:flex;gap:6px;margin-top:10px;overflow-x:auto;scrollbar-width:none}"
+                + ".z .r div{flex:0 0 auto;padding:7px 10px;border-radius:12px;background:rgba(107,78,255,.08);font-size:12px;text-align:center}.z .r div b{display:block;font-size:14px;margin-top:2px}.z .r div.n{background:" + ACCENT + ";color:#fff}.z .r div.p{opacity:.45}</style>"
+                + "<script>" + zmanimJs() + "</script><script>(function(){try{var Z=window.NoamZmanim,c={lat:" + c[2] + ",lon:" + c[3] + ",tz:'" + c[4] + "'},now=new Date(),z=Z.zmanim(c,now);if(z.polar)return;"
+                + "var N=" + names + ",fri=new Intl.DateTimeFormat('en-US',{weekday:'short',timeZone:c.tz}).format(now)==='Fri';if(fri)z.candles=new Date(+z.sunset-" + c[5] + "*60000);"
+                + "var keys=['sunrise','shma','tefila','chatzot','minchaGedola','plag'].concat(fri?['candles']:[]).concat(['sunset','tzeit']),hd=Z.hebrewDate(now,c.tz),fmt=function(t){return t.toLocaleTimeString('" + (T.hebrew ? "he-IL" : "en-GB") + "',{hour:'2-digit',minute:'2-digit',timeZone:c.tz})};"
+                + "var nx=keys.find(function(k){return z[k]>now}),h='<div class=h><b>'+(" + (T.hebrew ? "hd.he" : "hd.en") + ")+'</b><span>" + esc(T.hebrew ? c[1] : c[0]) + "</span></div><div class=r>';"
+                + "keys.forEach(function(k){h+='<div class=\"'+(k===nx?'n':z[k]<now?'p':'')+'\">'+N[k]+'<b>'+fmt(z[k])+'</b></div>'});var e=document.getElementById('zc');e.innerHTML=h+'</div>';e.style.display='block';"
+                + "var n=e.querySelector('.n');if(n)n.scrollIntoView({inline:'center',block:'nearest'});}catch(x){}})();</script>";
+    }
+    private void pickCity() {
+        String[] names = new String[CITIES.length + 1];
+        for (int i = 0; i < CITIES.length; i++) names[i] = T.hebrew ? CITIES[i][1] : CITIES[i][0];
+        names[CITIES.length] = "✗ " + t("Don’t show zmanim");
+        int sel = prefs.getInt("zmanimCity", 0); if (sel < 0) sel = CITIES.length;
+        new AlertDialog.Builder(this).setTitle("🕯 " + t("Zmanim for")).setSingleChoiceItems(names, sel, (d, w) -> {
+            prefs.edit().putInt("zmanimCity", w == CITIES.length ? -1 : w).apply(); d.dismiss();
+            for (Tab x : tabs) if (isStart(x) && x.url.startsWith(START)) openStart(x);
+        }).show();
+    }
     private void customizeStart() {
-        String[] names = new String[BACKGROUNDS.length + 1];
+        String[] names = new String[BACKGROUNDS.length + 2];
         for (int i = 0; i < BACKGROUNDS.length; i++) names[i] = "🎨 " + t(BACKGROUNDS[i][0]);
-        names[BACKGROUNDS.length] = "👁 " + t("Show hidden sites again");
+        names[BACKGROUNDS.length] = "🕯 " + t("Zmanim and Hebrew date") + "…";
+        names[BACKGROUNDS.length + 1] = "👁 " + t("Show hidden sites again");
         new AlertDialog.Builder(this).setTitle(t("Customize the start page")).setItems(names, (d, w) -> {
+            if (w == BACKGROUNDS.length) { pickCity(); return; }
             if (w < BACKGROUNDS.length) prefs.edit().putInt("startBg", w).apply();
             else prefs.edit().remove("hiddenTiles").apply();
             for (Tab x : tabs) if (isStart(x) && x.url.startsWith(START)) openStart(x);
@@ -1624,6 +1779,7 @@ public class MainActivity extends Activity {
                 (prefs.getBoolean("suggest", true) ? "✓ " : "✗ ") + t("Search suggestions (from DuckDuckGo)"),
                 (prefs.getBoolean("bgAudio", false) ? "✓ " : "✗ ") + t("Keep playing audio when I leave the app"),
                 (prefs.getBoolean("lockPrivate", false) ? "✓ " : "✗ ") + t("Lock private tabs with my screen lock"),
+                (prefs.getBoolean("noImages", false) ? "✓ " : "✗ ") + t("Data saver: don’t load pictures"),
                 "🌙 " + t("Dark mode") + ": " + t(dark.equals("on") ? "On" : dark.equals("off") ? "Off" : "Follow the phone"),
                 "🔠 " + t("Text size") + ": " + prefs.getInt("textZoom", 100) + "%",
                 "🌐 " + t("Language") + ": " + (lang.equals("he") ? "עברית" : lang.equals("en") ? "English" : t("Follow the phone")),
@@ -1653,32 +1809,33 @@ public class MainActivity extends Activity {
                 case 13: prefs.edit().putBoolean("lockPrivate", !prefs.getBoolean("lockPrivate", false)).apply(); showSettings(); break;
                 case 7: flip("hideBars"); setBars(true); showSettings(); break;
                 case 6: prefs.edit().putBoolean("closeOld", !prefs.getBoolean("closeOld", false)).apply(); showSettings(); break;
-                case 14: {
+                case 14: prefs.edit().putBoolean("noImages", !prefs.getBoolean("noImages", false)).apply(); for (Tab x : tabs) x.wv.getSettings().setBlockNetworkImage(prefs.getBoolean("noImages", false)); if (cur != null && prefs.getBoolean("noImages", false) == false) cur.wv.reload(); showSettings(); break;
+                case 15: {
                     String[] opts = {t("Follow the phone"), t("On"), t("Off")}; String[] keys = {"auto", "on", "off"};
                     int sel = dark.equals("on") ? 1 : dark.equals("off") ? 2 : 0;
                     new AlertDialog.Builder(this).setTitle(t("Dark mode")).setSingleChoiceItems(opts, sel, (dd, i) -> { prefs.edit().putString("dark", keys[i]).apply(); dd.dismiss(); saveTabs(); recreate(); }).show();
                     break;
                 }
-                case 15: {
+                case 16: {
                     String[] opts = {"85%", "100%", "115%", "130%", "150%"}; int[] vals = {85, 100, 115, 130, 150};
                     int sel = 1; for (int i = 0; i < vals.length; i++) if (vals[i] == prefs.getInt("textZoom", 100)) sel = i;
                     new AlertDialog.Builder(this).setTitle(t("Text size")).setSingleChoiceItems(opts, sel, (dd, i) -> { prefs.edit().putInt("textZoom", vals[i]).apply(); for (Tab x : tabs) x.wv.getSettings().setTextZoom(vals[i]); dd.dismiss(); }).show();
                     break;
                 }
-                case 16: {
+                case 17: {
                     String[] opts = {t("Follow the phone"), "English", "עברית"}; String[] keys = {"auto", "en", "he"};
                     int sel = lang.equals("en") ? 1 : lang.equals("he") ? 2 : 0;
                     new AlertDialog.Builder(this).setTitle(t("Language")).setSingleChoiceItems(opts, sel, (dd, i) -> { prefs.edit().putString("lang", keys[i]).apply(); dd.dismiss(); saveTabs(); recreate(); }).show();
                     break;
                 }
-                case 17: {
+                case 18: {
                     try { startActivity(new Intent(Settings.ACTION_MANAGE_DEFAULT_APPS_SETTINGS)); toast(t("Tap “Browser app” and pick NoamBrowser")); }
                     catch (Exception e) { startActivity(new Intent(Settings.ACTION_SETTINGS)); }
                     break;
                 }
-                case 18: clearData(); break;
-                case 19: checkUpdate(true); break;
-                case 20: {
+                case 19: clearData(); break;
+                case 20: checkUpdate(true); break;
+                case 21: {
                     new AlertDialog.Builder(this).setTitle("NoamBrowser " + version()).setMessage(t("A private browser by Noam. Ads and trackers are blocked, and nothing you do is sent to the developer.") + "\n\nnoamtoder.com")
                             .setPositiveButton(t("OK"), null).setNeutralButton(t("Check for updates"), (x, y) -> checkUpdate(true)).show();
                     break;

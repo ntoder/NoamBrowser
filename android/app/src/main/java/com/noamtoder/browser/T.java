@@ -199,6 +199,17 @@ public final class T {
         he("Plain", "פשוט");
         he("Edit", "עריכה");
         he("Background", "רקע");
+        he("Search {0} for “{1}”", "חיפוש ב{0}: “{1}”");
+        he("Tap to copy", "הקשה להעתקה");
+        he("Copied {0}", "הועתק: {0}");
+        he("Tab closed", "הכרטיסייה נסגרה");
+        he("Undo", "ביטול");
+        he("Recently closed", "נסגרו לאחרונה");
+        he("No recently closed tabs", "אין כרטיסיות שנסגרו לאחרונה");
+        he("Data saver: don’t load pictures", "חיסכון בנתונים: לא לטעון תמונות");
+        he("Zmanim for", "זמני היום ל");
+        he("Don’t show zmanim", "לא להציג זמנים");
+        he("Zmanim and Hebrew date", "זמני היום ותאריך עברי");
         he("VPN", "VPN");
         he("VPN on", "ה-VPN פועל");
         he("VPN off", "ה-VPN כבוי");
