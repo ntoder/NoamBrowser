@@ -8,7 +8,7 @@ As you type, the address bar shows which site you're about to search.
 
 ## 📱 Android
 - **Site settings** 🔐: NoamBrowser remembers when you allow or block a site's camera, microphone or location, so it doesn't ask every time. See and reset everything in Menu → Site settings, along with the sites where you turned ad blocking off.
-- **Zmanim on the start page** 🕯: today's Hebrew date and zmanim (netz, sof zman Shema and Tefila, chatzot, mincha, plag, candle lighting on Friday, shkia, tzeit), with the next one highlighted. Pick your city from Jerusalem, Beit Shemesh, Bnei Brak and more, or turn it off, from 🎨 Background.
+- **Zmanim on the start page** 🕯: today's Hebrew date and zmanim (netz, sof zman Shema and Tefila, chatzot, mincha, plag, candle lighting on Friday, shkia, tzeit), with the next one highlighted. After tzeit it moves on to tomorrow, the Hebrew date changes at shkia, and it marks Erev Shabbat (with candle lighting) and Shabbat (with when Shabbat ends). Pick your city from Jerusalem, Beit Shemesh, Bnei Brak and more, or turn it off, from 🎨 Background.
 - **Instant answers** 🧮: type a sum (`12*7+3`) or a unit (`5 miles to km`, `100 c`, `70 kg`) in the address bar, and the answer appears right away. Tap it to copy.
 - **Undo close tab** ↩: an Undo button appears right after you close a tab, and Menu → Recently closed brings back older ones. Private tabs are never remembered.
 - **Data saver**: a setting that stops pictures loading, for when you're on mobile data.

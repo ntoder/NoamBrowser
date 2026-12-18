@@ -1520,12 +1520,17 @@ public class MainActivity extends Activity {
         return "<a class=z href='noam://zmanim' id=zc style='display:none'></a><style>.z{display:block;width:100%;max-width:520px;margin-top:22px;background:" + tile + ";border-radius:20px;padding:14px 16px;color:inherit;text-decoration:none;box-shadow:0 3px 14px rgba(60,40,140," + (dk ? ".3" : ".10") + ")}"
                 + ".z .h{display:flex;justify-content:space-between;gap:8px;font-size:13px;opacity:.8}.z .h b{font-size:15px;opacity:1}.z .r{display:flex;gap:6px;margin-top:10px;overflow-x:auto;scrollbar-width:none}"
                 + ".z .r div{flex:0 0 auto;padding:7px 10px;border-radius:12px;background:rgba(107,78,255,.08);font-size:12px;text-align:center}.z .r div b{display:block;font-size:14px;margin-top:2px}.z .r div.n{background:" + ACCENT + ";color:#fff}.z .r div.p{opacity:.45}</style>"
-                + "<script>" + zmanimJs() + "</script><script>(function(){try{var Z=window.NoamZmanim,c={lat:" + c[2] + ",lon:" + c[3] + ",tz:'" + c[4] + "'},now=new Date(),z=Z.zmanim(c,now);if(z.polar)return;"
-                + "var N=" + names + ",fri=new Intl.DateTimeFormat('en-US',{weekday:'short',timeZone:c.tz}).format(now)==='Fri';if(fri)z.candles=new Date(+z.sunset-" + c[5] + "*60000);"
-                + "var keys=['sunrise','shma','tefila','chatzot','minchaGedola','plag'].concat(fri?['candles']:[]).concat(['sunset','tzeit']),hd=Z.hebrewDate(now,c.tz),fmt=function(t){return t.toLocaleTimeString('" + (T.hebrew ? "he-IL" : "en-GB") + "',{hour:'2-digit',minute:'2-digit',timeZone:c.tz})};"
-                + "var nx=keys.find(function(k){return z[k]>now}),h='<div class=h><b>'+(" + (T.hebrew ? "hd.he" : "hd.en") + ")+'</b><span>" + esc(T.hebrew ? c[1] : c[0]) + "</span></div><div class=r>';"
+                + "<script>" + zmanimJs() + "</script><script>(function R(){try{var Z=window.NoamZmanim,c={lat:" + c[2] + ",lon:" + c[3] + ",tz:'" + c[4] + "'},now=new Date(),day=now,z=Z.zmanim(c,now);if(z.polar)return;"
+                + "var tomorrow=now>z.tzeit;if(tomorrow){day=new Date(+now+864e5);z=Z.zmanim(c,day);}"
+                + "var N=" + names + ",wd=new Intl.DateTimeFormat('en-US',{weekday:'short',timeZone:c.tz}).format(day),fri=wd==='Fri',sat=wd==='Sat';if(fri)z.candles=new Date(+z.sunset-" + c[5] + "*60000);"
+                + "if(sat){N=Object.assign({},N,{tzeit:" + (T.hebrew ? "'מוצאי שבת'" : "'Shabbat ends'") + "});z.tzeit=new Date(Math.max(+z.tzeit,+z.sunset+40*60000));}"
+                + "var keys=['sunrise','shma','tefila','chatzot','minchaGedola','plag'].concat(fri?['candles']:[]).concat(['sunset','tzeit']),"
+                + "hd=Z.hebrewDate(tomorrow||now>z.sunset?new Date(+now+864e5):now,c.tz),fmt=function(t){return t.toLocaleTimeString('" + (T.hebrew ? "he-IL" : "en-GB") + "',{hour:'2-digit',minute:'2-digit',timeZone:c.tz})};"
+                + "var tag=tomorrow?" + (T.hebrew ? "'מחר · '" : "'Tomorrow · '") + ":'';if(fri)tag+=" + (T.hebrew ? "'ערב שבת · '" : "'Erev Shabbat · '") + ";if(sat)tag+=" + (T.hebrew ? "'שבת שלום · '" : "'Shabbat Shalom · '") + ";"
+                + "var nx=keys.find(function(k){return z[k]>now}),h='<div class=h><b>'+(" + (T.hebrew ? "hd.he" : "hd.en") + ")+'</b><span>'+tag+'" + esc(T.hebrew ? c[1] : c[0]) + "</span></div><div class=r>';"
                 + "keys.forEach(function(k){h+='<div class=\"'+(k===nx?'n':z[k]<now?'p':'')+'\">'+N[k]+'<b>'+fmt(z[k])+'</b></div>'});var e=document.getElementById('zc');e.innerHTML=h+'</div>';e.style.display='block';"
-                + "var n=e.querySelector('.n');if(n)n.scrollIntoView({inline:'center',block:'nearest'});}catch(x){}})();</script>";
+                + "var n=e.querySelector('.n');if(n)n.scrollIntoView({inline:'center',block:'nearest'});"
+                + "setTimeout(R,Math.max(6e4,(nx?z[nx]-now:36e5)+2e3));}catch(x){}})();</script>";
     }
     private void pickCity() {
         String[] names = new String[CITIES.length + 1];
